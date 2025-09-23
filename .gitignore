@@ -144,3 +144,5 @@ test-files/
 .claude/settings.local.json
 claude.md
 CLAUDE.md
+PROJECT_SNAPSHOT.md
+development-plan.md

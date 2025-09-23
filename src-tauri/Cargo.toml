@@ -1,6 +1,6 @@
 [package]
 name = "transcription-assistant"
-version = "0.2.5"
+version = "0.3.0"
 description = "Desktop application for audio/video transcription workflow assistance"
 authors = ["Transcription Assistant Team"]
 license = "MIT"
@@ -17,14 +17,38 @@ serde_json = "1.0"
 tokio = { version = "1", features = ["full"] }
 regex = "1.10"
 chrono = { version = "0.4", features = ["serde"] }
-reqwest = { version = "0.11", features = ["stream"] }
+reqwest = { version = "0.11", features = ["json", "multipart", "stream"] }
 zip = "0.6"
 anyhow = "1.0"
 thiserror = "1.0"
+log = "0.4"
 uuid = { version = "1.0", features = ["v4", "serde"] }
 lazy_static = "1.4"
 dirs = "5.0"
 futures-util = "0.3"
+
+# New dependencies for Gemini integration
+base64 = "0.21"
+keyring = "2.0"
+aes-gcm = "0.10"
+sha2 = "0.10"
+futures = "0.3"
+async-stream = "0.3"
+bytes = "1.5"
+mime = "0.3"
+parking_lot = "0.12"
+
+# Rate limiting
+governor = "0.6"
+nonzero_ext = "0.3"
+
+# File hashing for cache
+blake3 = "1.5"
+
+# Testing dependencies
+[dev-dependencies]
+tokio-test = "0.4"
+tempfile = "3.8"
 
 [features]
 default = ["custom-protocol"]

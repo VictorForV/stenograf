@@ -125,6 +125,81 @@
         </div>
       </div>
 
+      <!-- Интеллектуальный конвейер -->
+      <div class="card" id="pipelineCard">
+        <div class="card-header">
+          <div class="card-icon">
+            <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7h4m4 0h8M4 12h16M4 17h10" />
+            </svg>
+          </div>
+          <h2 class="card-title">Интеллектуальный конвейер</h2>
+        </div>
+
+        <div class="pipeline-grid">
+          <div class="pipeline-group">
+            <label class="form-label" for="pipelineModelSelect">Модель Gemini</label>
+            <select class="form-input" id="pipelineModelSelect"></select>
+          </div>
+
+          <div class="pipeline-group">
+            <label class="form-label">Этапы выполнения</label>
+            <div class="pipeline-stages">
+              <label class="pipeline-toggle"><input type="checkbox" id="pipelineStageSplit" checked><span>Разделить</span></label>
+              <label class="pipeline-toggle"><input type="checkbox" id="pipelineStageTranscribe" checked><span>Транскрибировать</span></label>
+              <label class="pipeline-toggle"><input type="checkbox" id="pipelineStageMerge" checked><span>Объединить</span></label>
+            </div>
+          </div>
+
+          <div class="pipeline-group">
+            <label class="form-label" for="pipelineMaxDuration">Максимальная длительность сегмента (мин.)</label>
+            <input type="number" class="form-input" id="pipelineMaxDuration" value="30" min="1" max="60">
+            <label class="pipeline-checkbox"><input type="checkbox" id="pipelineSilenceDetection" checked> Использовать поиск тишины</label>
+            <label class="pipeline-checkbox"><input type="checkbox" id="pipelineUseCache" checked> Использовать кэш результатов</label>
+          </div>
+
+          <div class="pipeline-group">
+            <label class="form-label" for="pipelineLanguageSelect">Язык</label>
+            <select class="form-input" id="pipelineLanguageSelect">
+              <option value="auto" selected>Автоопределение</option>
+              <option value="ru">Русский</option>
+              <option value="en">Английский</option>
+              <option value="custom">Другое...</option>
+            </select>
+            <input type="text" class="form-input" id="pipelineLanguageInput" placeholder="Введите код языка" style="display: none;">
+            <label class="pipeline-checkbox"><input type="checkbox" id="pipelineIncludeTimestamps" checked> Включать таймкоды</label>
+            <label class="pipeline-checkbox"><input type="checkbox" id="pipelineSpeakerDiarization"> Определять спикеров</label>
+          </div>
+        </div>
+
+        <div class="pipeline-actions">
+          <button class="btn btn-primary" id="pipelineStartBtn">
+            <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-7.518-4.36A1 1 0 006 7.651v8.698a1 1 0 001.234.97l7.518-1.806a1 1 0 00.768-.97v-3.305a1 1 0 00-.768-.97z" />
+            </svg>
+            Запустить конвейер
+          </button>
+          <div class="pipeline-status" id="pipelineStatusText">Конвейер не запущен</div>
+        </div>
+
+        <div class="pipeline-progress" id="pipelineProgressSection" style="display: none;">
+          <div class="progress-bar">
+            <div class="progress-fill" id="pipelineProgressFill" style="width: 0%"></div>
+          </div>
+          <div class="pipeline-stage-status" id="pipelineStageStatus"></div>
+        </div>
+
+        <div class="pipeline-api">
+          <label class="form-label" for="pipelineApiKeyInput">API ключ Gemini</label>
+          <div class="pipeline-api-row">
+            <input type="password" class="form-input" id="pipelineApiKeyInput" placeholder="AIza...">
+            <button class="btn btn-secondary" id="pipelineSaveKeyBtn">Сохранить</button>
+            <button class="btn btn-secondary" id="pipelineRemoveKeyBtn">Удалить</button>
+          </div>
+          <div class="status status-warning" id="pipelineApiKeyStatus" style="display: none;"></div>
+        </div>
+      </div>
+
       <!-- Результаты -->
       <div class="card" id="resultsSection" style="display: none;">
         <div class="card-header">

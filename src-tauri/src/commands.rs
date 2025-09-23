@@ -1,12 +1,16 @@
 use serde::{Deserialize, Serialize};
-use std::path::Path;
-use tauri::Window;
-use tokio::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tauri::{async_runtime, Window};
+use tokio::sync::{mpsc, Mutex};
 
 use crate::audio::{AudioProcessor, ProcessingOptions};
-use crate::merger::{TranscriptionMerger, MergeOptions, FileFormat};
 use crate::ffmpeg::FFmpegManager;
+use crate::merger::{FileFormat, MergeOptions, TranscriptionMerger};
+use crate::pipeline::{
+    PipelineConfig, PipelineEvent, PipelineState, PipelineStateManager, TranscriptionPipeline,
+};
+use crate::security::SecureStorage;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FileInfo {
@@ -38,17 +42,36 @@ pub struct SegmentInfo {
     pub chunk_number: usize,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineRequest {
+    pub file_path: String,
+    pub config: PipelineConfig,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ApiKeyStatus {
+    pub stored: bool,
+    pub valid: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PipelineStatus {
+    pub state: PipelineState,
+    pub overall_progress: f32,
+}
 
 // Global state for merged transcription
 lazy_static::lazy_static! {
     static ref MERGED_TRANSCRIPTION: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    static ref PIPELINE_STATE: Arc<Mutex<PipelineStateManager>> = Arc::new(Mutex::new(PipelineStateManager::new()));
 }
 
 #[tauri::command]
 pub async fn get_file_info(window: Window, path: String) -> Result<FileInfo, String> {
     println!("Getting file info for path: {}", path);
     let file_path = Path::new(&path);
-    
+
     if !file_path.exists() {
         println!("File does not exist: {}", path);
         return Err(format!("File does not exist: {}", path));
@@ -58,34 +81,35 @@ pub async fn get_file_info(window: Window, path: String) -> Result<FileInfo, Str
         println!("Failed to get metadata: {}", e);
         format!("Failed to get metadata: {}", e)
     })?;
-    
+
     let file_name = file_path
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
-    
+
     let size = format_file_size(metadata.len());
-    
+
     // Get duration using FFmpeg
     println!("Attempting to get duration with FFmpeg");
     let duration = match FFmpegManager::new() {
         Ok(ffmpeg_manager) => {
             println!("FFmpegManager created successfully");
             // First ensure FFmpeg is available with progress
-            match ffmpeg_manager.ensure_ffmpeg_available_with_progress(Some(window.clone())).await {
-                Ok(_) => {
-                    match ffmpeg_manager.get_file_info(&path).await {
-                        Ok((duration_str, _)) => {
-                            println!("Successfully got duration: {}", duration_str);
-                            duration_str
-                        }
-                        Err(e) => {
-                            println!("Failed to get duration: {}", e);
-                            "Unknown".to_string()
-                        }
+            match ffmpeg_manager
+                .ensure_ffmpeg_available_with_progress(Some(window.clone()))
+                .await
+            {
+                Ok(_) => match ffmpeg_manager.get_file_info(&path).await {
+                    Ok((duration_str, _)) => {
+                        println!("Successfully got duration: {}", duration_str);
+                        duration_str
                     }
-                }
+                    Err(e) => {
+                        println!("Failed to get duration: {}", e);
+                        "Unknown".to_string()
+                    }
+                },
                 Err(e) => {
                     println!("Failed to ensure FFmpeg available: {}", e);
                     "Unknown".to_string()
@@ -97,7 +121,7 @@ pub async fn get_file_info(window: Window, path: String) -> Result<FileInfo, Str
             "Unknown".to_string()
         }
     };
-    
+
     Ok(FileInfo {
         name: file_name,
         duration,
@@ -125,14 +149,17 @@ pub async fn start_audio_processing(
     let progress_callback = {
         let window = window.clone();
         move |progress: f32, message: String| {
-            let _ = window.emit("processing-progress", ProcessingProgress {
-                progress,
-                message,
-            });
+            let _ = window.emit(
+                "processing-progress",
+                ProcessingProgress { progress, message },
+            );
         }
     };
 
-    match processor.process_audio_file(&file_path, options, progress_callback).await {
+    match processor
+        .process_audio_file(&file_path, options, progress_callback)
+        .await
+    {
         Ok(chunks) => {
             let output_files: Vec<String> = chunks
                 .iter()
@@ -174,6 +201,133 @@ pub async fn start_audio_processing(
 }
 
 #[tauri::command]
+pub async fn start_transcription_pipeline(
+    window: Window,
+    request: PipelineRequest,
+) -> Result<String, String> {
+    let file_path = PathBuf::from(&request.file_path);
+
+    if !file_path.exists() {
+        return Err("Указанный файл не найден".to_string());
+    }
+
+    let mut config = request.config;
+
+    if config.api_key.is_none() {
+        let storage = SecureStorage::new();
+        match storage.retrieve_api_key().await {
+            Ok(key) => config.api_key = Some(key),
+            Err(_) => {
+                return Err("Укажите API ключ Gemini перед запуском конвейера".to_string());
+            }
+        }
+    }
+
+    {
+        let mut state = PIPELINE_STATE.lock().await;
+        if state.is_running() {
+            return Err("Конвейер уже выполняется".to_string());
+        }
+        state.start_pipeline();
+    }
+
+    let (event_tx, mut event_rx) = mpsc::channel(64);
+    let event_window = window.clone();
+    let state_for_events = PIPELINE_STATE.clone();
+
+    async_runtime::spawn(async move {
+        while let Some(event) = event_rx.recv().await {
+            {
+                let mut state = state_for_events.lock().await;
+                match &event {
+                    PipelineEvent::StageStarted { stage, .. } => state.update_stage(stage, 0.0),
+                    PipelineEvent::Progress { stage, percent, .. } => {
+                        state.update_stage(stage, *percent);
+                    }
+                    PipelineEvent::StageCompleted { stage } => state.update_stage(stage, 100.0),
+                    PipelineEvent::PipelineCompleted { output_path } => {
+                        state.complete_pipeline(output_path.clone())
+                    }
+                    PipelineEvent::Error { stage, error } => {
+                        state.fail_pipeline(stage.clone(), error.clone())
+                    }
+                    _ => {}
+                }
+            }
+
+            let _ = event_window.emit("pipeline-event", &event);
+        }
+    });
+
+    let pipeline_input = file_path.clone();
+    let state_for_task = PIPELINE_STATE.clone();
+    let error_sender = event_tx.clone();
+    let error_window = window.clone();
+
+    async_runtime::spawn(async move {
+        let pipeline = TranscriptionPipeline::new();
+        if let Err(err) = pipeline.execute(&pipeline_input, config, event_tx).await {
+            let event = PipelineEvent::Error {
+                stage: "pipeline".to_string(),
+                error: err.to_string(),
+            };
+
+            {
+                let mut state = state_for_task.lock().await;
+                state.fail_pipeline("pipeline".to_string(), err.to_string());
+            }
+
+            if let Err(send_err) = error_sender.send(event.clone()).await {
+                log::warn!("Failed to send pipeline error event: {}", send_err);
+                let _ = error_window.emit("pipeline-event", &event);
+            }
+        }
+    });
+
+    Ok("Конвейер запущен".to_string())
+}
+
+#[tauri::command]
+pub async fn get_pipeline_status() -> Result<PipelineStatus, String> {
+    let state = PIPELINE_STATE.lock().await;
+    Ok(PipelineStatus {
+        state: state.get_current_state().clone(),
+        overall_progress: state.get_overall_progress(),
+    })
+}
+
+#[tauri::command]
+pub async fn save_api_key(api_key: String) -> Result<(), String> {
+    let storage = SecureStorage::new();
+    storage
+        .update_api_key(&api_key)
+        .await
+        .map_err(|e| format!("Не удалось сохранить ключ: {}", e))
+}
+
+#[tauri::command]
+pub async fn remove_api_key() -> Result<(), String> {
+    let storage = SecureStorage::new();
+    storage
+        .delete_api_key()
+        .await
+        .map_err(|e| format!("Не удалось удалить ключ: {}", e))
+}
+
+#[tauri::command]
+pub async fn get_api_key_status() -> Result<ApiKeyStatus, String> {
+    let storage = SecureStorage::new();
+    let stored = storage.has_api_key().await;
+    let valid = if stored {
+        storage.validate_stored_key().await.unwrap_or(false)
+    } else {
+        false
+    };
+
+    Ok(ApiKeyStatus { stored, valid })
+}
+
+#[tauri::command]
 pub async fn merge_transcriptions(
     files: Vec<String>,
     output_format: String,
@@ -196,7 +350,7 @@ pub async fn merge_transcriptions(
     };
 
     let mut merger = TranscriptionMerger::new(options);
-    
+
     match merger.add_files(files.clone()).await {
         Ok(_) => {
             match merger.merge().await {
@@ -204,9 +358,9 @@ pub async fn merge_transcriptions(
                     // Store the merged content globally
                     let mut global_transcription = MERGED_TRANSCRIPTION.lock().await;
                     *global_transcription = Some(merged_content.clone());
-                    
+
                     Ok(format!(
-                        "Successfully merged {} files ({} segments) into {} format", 
+                        "Successfully merged {} files ({} segments) into {} format",
                         merger.get_file_count(),
                         merger.get_total_segments(),
                         output_format
@@ -229,23 +383,23 @@ pub async fn export_merged_transcription(
     include_extended_info: bool,
 ) -> Result<serde_json::Value, String> {
     let global_transcription = MERGED_TRANSCRIPTION.lock().await;
-    
+
     if let Some(content) = global_transcription.as_ref() {
         // Build full file path
         let extension = match output_format.as_str() {
             "srt" => "srt",
-            "md" => "md", 
-            _ => "txt"
+            "md" => "md",
+            _ => "txt",
         };
-        
+
         let file_name_with_ext = if file_name.contains('.') {
             file_name.clone()
         } else {
             format!("{}.{}", file_name, extension)
         };
-        
+
         let output_file = std::path::Path::new(&output_path).join(&file_name_with_ext);
-        
+
         // Process content based on options
         let processed_content = process_transcription_content(
             content,
@@ -253,14 +407,14 @@ pub async fn export_merged_transcription(
             custom_timecode_format.as_deref(),
             include_extended_info,
         )?;
-        
+
         // Write the processed content to file
         std::fs::write(&output_file, &processed_content)
             .map_err(|e| format!("Failed to write file: {}", e))?;
-        
+
         let file_path = output_file.to_string_lossy().to_string();
         println!("Exported transcription to: {}", file_path);
-        
+
         Ok(serde_json::json!({
             "path": file_path,
             "size": processed_content.len(),
@@ -298,7 +452,7 @@ pub async fn open_folder(path: String) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("Failed to open folder: {}", e))?;
     }
-    
+
     Ok(())
 }
 
@@ -309,47 +463,54 @@ fn process_transcription_content(
     include_extended_info: bool,
 ) -> Result<String, String> {
     use regex::Regex;
-    
+
     // Parse and process each line of the transcription
     let mut processed_lines = Vec::new();
-    
+
     for line in content.lines() {
         let line = line.trim();
         if line.is_empty() {
             processed_lines.push(String::new());
             continue;
         }
-        
+
         // Try to match different formats that merger might create
-        
-        // Format 1: [timecode] [something] [maybe_another_timecode] text  
+
+        // Format 1: [timecode] [something] [maybe_another_timecode] text
         // This handles cases like: [00:00:00] [filename] [00:00] text
-        let re_complex = Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*\[([^\]]+)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$")
-            .map_err(|e| format!("Regex error: {}", e))?;
-            
+        let re_complex = Regex::new(
+            r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*\[([^\]]+)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$",
+        )
+        .map_err(|e| format!("Regex error: {}", e))?;
+
         // Format 2: [timecode] [something] text (two brackets)
-        let re_with_file = Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*\[([^\]]+)\]\s*(.*)$")
-            .map_err(|e| format!("Regex error: {}", e))?;
-            
-        // Format 3: [timecode] text (simple format)  
+        let re_with_file =
+            Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*\[([^\]]+)\]\s*(.*)$")
+                .map_err(|e| format!("Regex error: {}", e))?;
+
+        // Format 3: [timecode] text (simple format)
         let re_simple = Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*(.*)$")
             .map_err(|e| format!("Regex error: {}", e))?;
-        
+
         if let Some(captures) = re_complex.captures(line) {
             // Format: [timecode] [info1] [info2] text or [timecode] [info1] text
             let current_timecode = captures.get(1).unwrap().as_str();
             let info1 = captures.get(2).unwrap().as_str();
             let info2 = captures.get(3).map(|m| m.as_str());
             let text = captures.get(4).unwrap().as_str();
-            
+
             // Convert timecode to requested format
-            let formatted_timecode = convert_timecode(current_timecode, timecode_format, custom_format)?;
-            
+            let formatted_timecode =
+                convert_timecode(current_timecode, timecode_format, custom_format)?;
+
             // Build the line based on extended info option
             let processed_line = if include_extended_info {
                 // Include extended info
                 if let Some(info2_val) = info2 {
-                    format!("[{}] [{} {}] {}", formatted_timecode, info1, info2_val, text)
+                    format!(
+                        "[{}] [{} {}] {}",
+                        formatted_timecode, info1, info2_val, text
+                    )
                 } else {
                     format!("[{}] [{}] {}", formatted_timecode, info1, text)
                 }
@@ -357,17 +518,18 @@ fn process_transcription_content(
                 // Remove all extra info - user doesn't want extended info
                 format!("[{}] {}", formatted_timecode, text)
             };
-            
+
             processed_lines.push(processed_line);
         } else if let Some(captures) = re_with_file.captures(line) {
             // Format: [timecode] [info] text
             let current_timecode = captures.get(1).unwrap().as_str();
             let info = captures.get(2).unwrap().as_str();
             let text = captures.get(3).unwrap().as_str();
-            
+
             // Convert timecode to requested format
-            let formatted_timecode = convert_timecode(current_timecode, timecode_format, custom_format)?;
-            
+            let formatted_timecode =
+                convert_timecode(current_timecode, timecode_format, custom_format)?;
+
             // Build the line based on extended info option
             let processed_line = if include_extended_info {
                 format!("[{}] [{}] {}", formatted_timecode, info, text)
@@ -375,16 +537,17 @@ fn process_transcription_content(
                 // Remove extra info
                 format!("[{}] {}", formatted_timecode, text)
             };
-            
+
             processed_lines.push(processed_line);
         } else if let Some(captures) = re_simple.captures(line) {
             // Format: [timecode] text
             let current_timecode = captures.get(1).unwrap().as_str();
             let text = captures.get(2).unwrap().as_str();
-            
+
             // Convert timecode to requested format
-            let formatted_timecode = convert_timecode(current_timecode, timecode_format, custom_format)?;
-            
+            let formatted_timecode =
+                convert_timecode(current_timecode, timecode_format, custom_format)?;
+
             // Simple format
             let processed_line = format!("[{}] {}", formatted_timecode, text);
             processed_lines.push(processed_line);
@@ -393,7 +556,7 @@ fn process_transcription_content(
             processed_lines.push(line.to_string());
         }
     }
-    
+
     Ok(processed_lines.join("\n"))
 }
 
@@ -404,7 +567,7 @@ fn convert_timecode(
 ) -> Result<String, String> {
     // Parse various time formats to total seconds
     let total_seconds = parse_timecode_to_seconds(timecode)?;
-    
+
     match target_format {
         "hms" => {
             // Convert to HH:MM:SS format
@@ -412,40 +575,40 @@ fn convert_timecode(
             let minutes = (total_seconds % 3600) / 60;
             let seconds = total_seconds % 60;
             Ok(format!("{:02}:{:02}:{:02}", hours, minutes, seconds))
-        },
+        }
         "hms_ms" => {
             // Convert to HH:MM:SS.000 format (no milliseconds available, so .000)
             let hours = total_seconds / 3600;
             let minutes = (total_seconds % 3600) / 60;
             let seconds = total_seconds % 60;
             Ok(format!("{:02}:{:02}:{:02}.000", hours, minutes, seconds))
-        },
+        }
         "seconds" => {
             // Just total seconds
             Ok(total_seconds.to_string())
-        },
+        }
         "seconds_ms" => {
             // Seconds with .0 (no milliseconds available)
             Ok(format!("{}.0", total_seconds))
-        },
+        }
         "custom" => {
             if let Some(custom_fmt) = custom_format {
                 // Simple custom format processing
                 let hours = total_seconds / 3600;
                 let minutes = (total_seconds % 3600) / 60;
                 let seconds = total_seconds % 60;
-                
+
                 let result = custom_fmt
                     .replace("HH", &format!("{:02}", hours))
                     .replace("MM", &format!("{:02}", minutes))
                     .replace("SS", &format!("{:02}", seconds))
                     .replace("MS", "000"); // No milliseconds available
-                    
+
                 Ok(result)
             } else {
                 Err("Custom format specified but no format provided".to_string())
             }
-        },
+        }
         _ => {
             // Default: keep original MM:SS format
             Ok(timecode.to_string())
@@ -455,29 +618,27 @@ fn convert_timecode(
 
 fn parse_timecode_to_seconds(timecode: &str) -> Result<u32, String> {
     let parts: Vec<&str> = timecode.split(':').collect();
-    
+
     match parts.len() {
         2 => {
             // MM:SS format
             let minutes: u32 = parts[0].parse().map_err(|_| "Invalid minutes")?;
             let seconds: u32 = parts[1].parse().map_err(|_| "Invalid seconds")?;
             Ok(minutes * 60 + seconds)
-        },
+        }
         3 => {
             // HH:MM:SS format
             let hours: u32 = parts[0].parse().map_err(|_| "Invalid hours")?;
             let minutes: u32 = parts[1].parse().map_err(|_| "Invalid minutes")?;
             let seconds: u32 = parts[2].parse().map_err(|_| "Invalid seconds")?;
             Ok(hours * 3600 + minutes * 60 + seconds)
-        },
+        }
         1 => {
             // Maybe just seconds (e.g., "330")
             let seconds: u32 = parts[0].parse().map_err(|_| "Invalid seconds")?;
             Ok(seconds)
-        },
-        _ => {
-            Err(format!("Unsupported timecode format: {}", timecode))
         }
+        _ => Err(format!("Unsupported timecode format: {}", timecode)),
     }
 }
 

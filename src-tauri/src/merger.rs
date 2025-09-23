@@ -70,14 +70,16 @@ impl TranscriptionMerger {
         }
 
         // Sort files by sequence number
-        self.files.sort_by_key(|f| f.sequence_number.unwrap_or(999999));
-        
+        self.files
+            .sort_by_key(|f| f.sequence_number.unwrap_or(999999));
+
         Ok(())
     }
 
     async fn parse_transcription_file(&self, path: &Path) -> Result<TranscriptionFile> {
         let content = fs::read_to_string(path).await?;
-        let filename = path.file_name()
+        let filename = path
+            .file_name()
             .ok_or_else(|| anyhow!("Invalid filename"))?
             .to_string_lossy()
             .to_string();
@@ -127,7 +129,9 @@ impl TranscriptionMerger {
     }
 
     fn looks_like_srt(&self, content: &str) -> bool {
-        let srt_pattern = Regex::new(r"\d+\s*\n\d{2}:\d{2}:\d{2}[,\.]\d{3} --> \d{2}:\d{2}:\d{2}[,\.]\d{3}").unwrap();
+        let srt_pattern =
+            Regex::new(r"\d+\s*\n\d{2}:\d{2}:\d{2}[,\.]\d{3} --> \d{2}:\d{2}:\d{2}[,\.]\d{3}")
+                .unwrap();
         srt_pattern.is_match(content)
     }
 
@@ -169,10 +173,10 @@ impl TranscriptionMerger {
             if let Some((start_str, end_str)) = timestamp_line.split_once(" --> ") {
                 let start_time = self.parse_srt_timestamp(start_str)?;
                 let end_time = Some(self.parse_srt_timestamp(end_str)?);
-                
+
                 // Join remaining lines as text
                 let text = lines[2..].join(" ").trim().to_string();
-                
+
                 if !text.is_empty() {
                     segments.push(TranscriptionSegment {
                         start_time,
@@ -192,7 +196,7 @@ impl TranscriptionMerger {
         // Parse format: 00:00:00,000 or 00:00:00.000
         let normalized = timestamp_str.replace(',', ".");
         let parts: Vec<&str> = normalized.split(':').collect();
-        
+
         if parts.len() != 3 {
             return Err(anyhow!("Invalid timestamp format: {}", timestamp_str));
         }
@@ -206,12 +210,12 @@ impl TranscriptionMerger {
 
     fn parse_txt(&self, content: &str, filename: &str) -> Result<Vec<TranscriptionSegment>> {
         let mut segments = Vec::new();
-        
+
         // Multiple regex patterns for different timecode formats
         let patterns = [
             // [HH:MM:SS.mmm] format - full precision with brackets
             r"\[(\d{1,2}):(\d{2}):(\d{2})(?:[\.,](\d{1,3}))?\]",
-            // [MM:SS] format - minutes:seconds with brackets  
+            // [MM:SS] format - minutes:seconds with brackets
             r"\[(\d{1,2}):(\d{2})\]",
             // HH:MM:SS.mmm format - full precision without brackets
             r"^(\d{1,2}):(\d{2}):(\d{2})(?:[\.,](\d{1,3}))?(?:\s|$)",
@@ -223,10 +227,11 @@ impl TranscriptionMerger {
             r"\[?(\d+)\]?",
         ];
 
-        let regexes: Vec<Regex> = patterns.iter()
+        let regexes: Vec<Regex> = patterns
+            .iter()
             .filter_map(|pattern| Regex::new(pattern).ok())
             .collect();
-        
+
         let lines: Vec<&str> = content.lines().collect();
         let mut current_time = 0.0;
         let average_read_speed = 150.0; // words per minute
@@ -259,38 +264,48 @@ impl TranscriptionMerger {
                             } else {
                                 current_time
                             }
-                        },
+                        }
                         3 => {
                             // MM:SS format
-                            let minutes: f64 = captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
-                            let seconds: f64 = captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
+                            let minutes: f64 =
+                                captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
+                            let seconds: f64 =
+                                captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
                             minutes * 60.0 + seconds
-                        },
+                        }
                         4 => {
                             // HH:MM:SS format
-                            let hours: f64 = captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
-                            let minutes: f64 = captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
-                            let seconds: f64 = captures.get(3).unwrap().as_str().parse().unwrap_or(0.0);
+                            let hours: f64 =
+                                captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
+                            let minutes: f64 =
+                                captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
+                            let seconds: f64 =
+                                captures.get(3).unwrap().as_str().parse().unwrap_or(0.0);
                             hours * 3600.0 + minutes * 60.0 + seconds
-                        },
+                        }
                         5 => {
                             // HH:MM:SS.mmm format with milliseconds
-                            let hours: f64 = captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
-                            let minutes: f64 = captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
-                            let seconds: f64 = captures.get(3).unwrap().as_str().parse().unwrap_or(0.0);
-                            let millis: f64 = captures.get(4)
+                            let hours: f64 =
+                                captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
+                            let minutes: f64 =
+                                captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
+                            let seconds: f64 =
+                                captures.get(3).unwrap().as_str().parse().unwrap_or(0.0);
+                            let millis: f64 = captures
+                                .get(4)
                                 .map(|m| m.as_str().parse().unwrap_or(0.0))
-                                .unwrap_or(0.0) / 1000.0;
+                                .unwrap_or(0.0)
+                                / 1000.0;
                             hours * 3600.0 + minutes * 60.0 + seconds + millis
-                        },
-                        _ => current_time
+                        }
+                        _ => current_time,
                     };
 
                     // Only update if we got a valid timestamp
                     if parsed_time >= 0.0 {
                         segment_start_time = parsed_time;
                         current_time = segment_start_time;
-                        
+
                         // Remove the matched timestamp from text
                         text = regex.replace(&text, "").trim().to_string();
                         found_timestamp = true;
@@ -316,17 +331,17 @@ impl TranscriptionMerger {
                     // If no timestamp, use sequential timing
                     (word_count as f64 / average_read_speed) * 60.0
                 };
-                
+
                 if !found_timestamp {
                     current_time += estimated_duration.max(1.0);
                 }
 
                 segments.push(TranscriptionSegment {
                     start_time: segment_start_time,
-                    end_time: Some(if found_timestamp { 
-                        segment_start_time + estimated_duration.max(1.0) 
-                    } else { 
-                        current_time 
+                    end_time: Some(if found_timestamp {
+                        segment_start_time + estimated_duration.max(1.0)
+                    } else {
+                        current_time
                     }),
                     text,
                     file_index: index,
@@ -363,7 +378,7 @@ impl TranscriptionMerger {
             // Estimate timing based on content
             let word_count = line.split_whitespace().count();
             let estimated_duration = (word_count as f64 / 150.0) * 60.0; // 150 WPM
-            
+
             segments.push(TranscriptionSegment {
                 start_time: current_time,
                 end_time: Some(current_time + estimated_duration.max(1.0)),
@@ -389,14 +404,16 @@ impl TranscriptionMerger {
                 if let Some(end_time) = segment.end_time {
                     segment.end_time = Some(end_time + cumulative_offset);
                 }
-                
+
                 all_segments.push(segment);
             }
 
             // Add gap between files (estimated based on last segment)
             if file_index < self.files.len() - 1 {
                 if let Some(last_segment) = file.segments.last() {
-                    let file_duration = last_segment.end_time.unwrap_or(last_segment.start_time + 30.0);
+                    let file_duration = last_segment
+                        .end_time
+                        .unwrap_or(last_segment.start_time + 30.0);
                     cumulative_offset += file_duration;
                 }
             }
@@ -417,18 +434,21 @@ impl TranscriptionMerger {
 
         for (index, segment) in segments.iter().enumerate() {
             output.push_str(&format!("{}\n", index + 1));
-            
+
             let start = self.format_srt_timestamp(segment.start_time);
             let end = if let Some(end_time) = segment.end_time {
                 self.format_srt_timestamp(end_time)
             } else {
                 self.format_srt_timestamp(segment.start_time + 5.0) // Default 5 second duration
             };
-            
+
             output.push_str(&format!("{} --> {}\n", start, end));
-            
+
             if self.merge_options.add_file_markers {
-                output.push_str(&format!("[{}] {}\n\n", segment.original_filename, segment.text));
+                output.push_str(&format!(
+                    "[{}] {}\n\n",
+                    segment.original_filename, segment.text
+                ));
             } else {
                 output.push_str(&format!("{}\n\n", segment.text));
             }
@@ -445,11 +465,11 @@ impl TranscriptionMerger {
                 let timestamp = self.format_txt_timestamp(segment.start_time);
                 output.push_str(&format!("[{}] ", timestamp));
             }
-            
+
             if self.merge_options.add_file_markers {
                 output.push_str(&format!("[{}] ", segment.original_filename));
             }
-            
+
             output.push_str(&format!("{}\n", segment.text));
         }
 
@@ -459,23 +479,26 @@ impl TranscriptionMerger {
     fn format_as_markdown(&self, segments: &[TranscriptionSegment]) -> Result<String> {
         let mut output = String::new();
         output.push_str("# Merged Transcription\n\n");
-        
+
         let now: DateTime<Utc> = Utc::now();
-        output.push_str(&format!("*Generated on: {}*\n\n", now.format("%Y-%m-%d %H:%M:%S UTC")));
+        output.push_str(&format!(
+            "*Generated on: {}*\n\n",
+            now.format("%Y-%m-%d %H:%M:%S UTC")
+        ));
 
         let mut current_file = String::new();
-        
+
         for segment in segments {
             if self.merge_options.add_file_markers && segment.original_filename != current_file {
                 current_file = segment.original_filename.clone();
                 output.push_str(&format!("## {}\n\n", current_file));
             }
-            
+
             if !self.merge_options.remove_timestamps {
                 let timestamp = self.format_txt_timestamp(segment.start_time);
                 output.push_str(&format!("**[{}]** ", timestamp));
             }
-            
+
             output.push_str(&format!("{}\n\n", segment.text));
         }
 
@@ -488,7 +511,7 @@ impl TranscriptionMerger {
         let minutes = (total_seconds % 3600) / 60;
         let secs = total_seconds % 60;
         let millis = ((seconds - total_seconds as f64) * 1000.0) as u32;
-        
+
         format!("{:02}:{:02}:{:02},{:03}", hours, minutes, secs, millis)
     }
 
@@ -497,7 +520,7 @@ impl TranscriptionMerger {
         let hours = total_seconds / 3600;
         let minutes = (total_seconds % 3600) / 60;
         let secs = total_seconds % 60;
-        
+
         if hours > 0 {
             format!("{:02}:{:02}:{:02}", hours, minutes, secs)
         } else {

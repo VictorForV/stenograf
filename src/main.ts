@@ -1,5 +1,19 @@
 
 import './style.css';
+import { ApiKeyManager } from './components/ApiKeyManager';
+import { ModelSelector } from './components/ModelSelector';
+import { PipelineControl } from './components/PipelineControl';
+import type {
+  TauriApi,
+  TauriDialog,
+  TauriListen,
+  FileInfo,
+  ProcessingProgress,
+  ProcessingResult,
+  OpenDialogOptions,
+  UIState,
+  DropZoneState
+} from './types';
 
 // Add loading indicator
 console.log('Загрузка Помощника транскрипции...');
@@ -11,14 +25,27 @@ document.addEventListener('DOMContentLoaded', () => {
 async function initApp() {
   try {
     console.log('🚀 Starting app initialization...');
-    const { invoke } = await import('@tauri-apps/api/tauri');
-    const { open } = await import('@tauri-apps/api/dialog');
-    const { listen } = await import('@tauri-apps/api/event');
+    const { invoke } = await import('@tauri-apps/api/tauri') as { invoke: TauriApi['invoke'] };
+    const { open } = await import('@tauri-apps/api/dialog') as { open: TauriDialog['open'] };
+    const { listen } = await import('@tauri-apps/api/event') as { listen: TauriListen };
     
     console.log('✅ API Tauri успешно загружены');
     console.log('🏗️ Creating TranscriptionAssistant instance...');
     const app = new TranscriptionAssistant(invoke, open, listen);
     (window as any).app = app;
+
+    console.log('🧠 Initializing pipeline controls...');
+    const modelSelector = new ModelSelector('pipelineModelSelect');
+    const apiKeyManager = new ApiKeyManager(invoke);
+    const pipelineControl = new PipelineControl(
+      invoke,
+      listen,
+      () => app.getSelectedFile(),
+      modelSelector,
+      apiKeyManager,
+    );
+
+    await pipelineControl.initialize();
     console.log('✅ App initialization complete');
   } catch (error) {
     console.error('❌ Не удалось загрузить API Tauri:', error);
@@ -27,14 +54,24 @@ async function initApp() {
 }
 
 class TranscriptionAssistant {
-  private selectedFile: string | null = null;
-  private transcriptionFiles: string[] = [];
-  private invoke: any;
-  private open: any;
-  private listen: any;
-  private lastOutputPath: string | null = null;
+  private state: UIState = {
+    selectedFile: null,
+    transcriptionFiles: [],
+    isProcessing: false,
+    currentStage: null,
+    progress: 0,
+    lastOutputPath: null
+  };
 
-  constructor(invoke: any, open: any, listen: any) {
+  private invoke: TauriApi['invoke'];
+  private open: TauriDialog['open'];
+  private listen: TauriListen;
+
+  constructor(
+    invoke: TauriApi['invoke'],
+    open: TauriDialog['open'],
+    listen: TauriListen
+  ) {
     this.invoke = invoke;
     this.open = open;
     this.listen = listen;
@@ -76,16 +113,20 @@ class TranscriptionAssistant {
     console.log('✅ Event listeners initialization complete');
   }
 
+  public getSelectedFile(): string | null {
+    return this.state.selectedFile;
+  }
+
   private async setupTauriEventListeners() {
-    await this.listen('processing-progress', (event: any) => {
+    await this.listen('processing-progress', (event: { payload: ProcessingProgress }) => {
       this.updateProgress(event.payload.progress, event.payload.message);
     });
 
-    await this.listen('processing-complete', (event: any) => {
+    await this.listen('processing-complete', (event: { payload: ProcessingResult }) => {
       this.onProcessingComplete(event.payload);
     });
 
-    await this.listen('ffmpeg-download-progress', (event: any) => {
+    await this.listen('ffmpeg-download-progress', (event: { payload: ProcessingProgress }) => {
       this.updateFFmpegDownloadProgress(event.payload.progress, event.payload.message);
     });
   }
@@ -103,8 +144,8 @@ class TranscriptionAssistant {
       if (selected && typeof selected === 'string') {
         // Show loading state
         this.showFileLoadingState(true);
-        
-        this.selectedFile = selected;
+
+        this.state.selectedFile = selected;
         await this.displayFileInfo(selected);
         (document.getElementById('startProcessingBtn') as HTMLButtonElement).disabled = false;
       }
@@ -116,15 +157,15 @@ class TranscriptionAssistant {
 
   private async displayFileInfo(filePath: string) {
     try {
-      const fileInfo = await this.invoke('get_file_info', { path: filePath });
+      const fileInfo = await this.invoke<FileInfo>('get_file_info', { path: filePath });
       const fileName = document.getElementById('fileName')!;
       const fileDuration = document.getElementById('fileDuration')!;
       const fileSize = document.getElementById('fileSize')!;
       const fileInfoDiv = document.getElementById('fileInfo')!;
 
-      fileName.textContent = (fileInfo as any).name;
-      fileDuration.textContent = (fileInfo as any).duration;
-      fileSize.textContent = (fileInfo as any).size;
+      fileName.textContent = fileInfo.name;
+      fileDuration.textContent = fileInfo.duration;
+      fileSize.textContent = fileInfo.size;
       fileInfoDiv.style.display = 'block';
       
       // Hide loading state and show success

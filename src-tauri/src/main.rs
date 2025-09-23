@@ -3,10 +3,16 @@
     windows_subsystem = "windows"
 )]
 
-mod commands;
 mod audio;
-mod merger;
+mod commands;
 mod ffmpeg;
+mod merger;
+
+// New modules for Gemini integration
+mod gemini;
+mod pipeline;
+mod security;
+mod storage;
 
 use commands::*;
 
@@ -15,6 +21,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_file_info,
             start_audio_processing,
+            start_transcription_pipeline,
+            get_pipeline_status,
+            save_api_key,
+            remove_api_key,
+            get_api_key_status,
             merge_transcriptions,
             export_merged_transcription,
             open_folder
