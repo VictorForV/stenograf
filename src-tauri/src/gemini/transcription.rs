@@ -56,11 +56,21 @@ impl ChunkTranscription {
             let text = &self.text;
             let start_pos = text.len().saturating_sub(max_chars);
 
+            // Find a safe char boundary near start_pos
+            let safe_start = text.char_indices()
+                .find(|(i, _)| *i >= start_pos)
+                .map(|(i, _)| i)
+                .unwrap_or(text.len());
+
             // Find the next space to avoid breaking words
-            if let Some(space_pos) = text[start_pos..].find(' ') {
-                text[start_pos + space_pos..].to_string()
+            if safe_start < text.len() {
+                if let Some(space_pos) = text[safe_start..].find(' ') {
+                    text[safe_start + space_pos..].to_string()
+                } else {
+                    text[safe_start..].to_string()
+                }
             } else {
-                text[start_pos..].to_string()
+                text.to_string()
             }
         }
     }
@@ -139,7 +149,7 @@ impl TranscriptionEngine {
             mime_type,
             prompt,
             temperature: self.options.temperature,
-            max_output_tokens: 4096,
+            max_output_tokens: 16384,  // Increased for longer audio segments (30 min chunks)
         };
 
         // Send to Gemini API with retry logic

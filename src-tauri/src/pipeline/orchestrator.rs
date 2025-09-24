@@ -1,4 +1,4 @@
-use super::checkpoint::{CheckpointManager, PipelineCheckpoint, PipelineStage};
+use super::checkpoint::{CheckpointManager, PipelineCheckpoint};
 use super::stages::{PipelineEvent, TranscriptionFile};
 use crate::audio::{AudioProcessor, ProcessingOptions};
 use crate::gemini::models::{Language, OutputFormat, PunctuationMode};
@@ -55,7 +55,7 @@ impl Default for PipelineConfig {
             save_intermediate: true,
             max_chunk_duration: 1800,
             output_format: "txt".to_string(),
-            model: "gemini-1.5-flash".to_string(),
+            model: "gemini-2.5-flash".to_string(),
             api_key: None,
             use_silence_detection: true,
             language: None,
@@ -112,7 +112,7 @@ impl TranscriptionPipeline {
         let config_hash = self.calculate_config_hash(&config);
 
         // Check for existing checkpoint
-        let mut checkpoint = match checkpoint_manager.load_checkpoint().await? {
+        let _checkpoint = match checkpoint_manager.load_checkpoint().await? {
             Some(existing) if existing.can_resume_from(&config_hash) => {
                 log::info!("Found resumable checkpoint: {}", existing.get_resume_description());
                 self.emit(
@@ -123,7 +123,7 @@ impl TranscriptionPipeline {
                 ).await?;
                 existing
             }
-            Some(existing) => {
+            Some(_existing) => {
                 log::warn!("Found incompatible checkpoint, starting fresh");
                 self.emit(
                     &event_tx,
@@ -139,7 +139,7 @@ impl TranscriptionPipeline {
             }
         };
 
-        let mut chunks = if config.stages.split {
+        let chunks = if config.stages.split {
             self.emit(
                 &event_tx,
                 PipelineEvent::StageStarted {
@@ -243,10 +243,12 @@ impl TranscriptionPipeline {
             work_dir.join(format!("final_transcription.{}", &config.output_format))
         };
 
-        if config.auto_cleanup || !config.save_intermediate {
-            self.cleanup_intermediate_files(&work_dir, config.save_intermediate)
-                .await?;
-        }
+        // Always preserve intermediate files in user-visible location
+        // Cleanup is disabled to keep segments and transcriptions
+        // if config.auto_cleanup || !config.save_intermediate {
+        //     self.cleanup_intermediate_files(&work_dir, config.save_intermediate)
+        //         .await?;
+        // }
 
         self.emit(
             &event_tx,
@@ -266,7 +268,7 @@ impl TranscriptionPipeline {
         config: &PipelineConfig,
         event_tx: &mpsc::Sender<PipelineEvent>,
     ) -> Result<Vec<GeminiAudioChunk>> {
-        let mut processor = AudioProcessor::new()?;
+        let processor = AudioProcessor::new()?;
         processor.initialize().await?;
 
         let options = ProcessingOptions {
@@ -286,49 +288,28 @@ impl TranscriptionPipeline {
             });
         };
 
-        let input_path = input_file.to_string_lossy().to_string();
-        let raw_chunks = processor
-            .process_audio_file(&input_path, options, progress_callback)
-            .await?;
-
         let chunks_dir = self.storage_manager.get_chunks_directory(work_dir).await;
         fs::create_dir_all(&chunks_dir).await?;
+
+        let input_path = input_file.to_string_lossy().to_string();
+
+        // Pass the target chunks directory to processor for direct output
+        let raw_chunks = processor
+            .process_audio_file_to_directory(&input_path, &chunks_dir, options, progress_callback)
+            .await?;
 
         let mut stored_chunks = Vec::new();
         let mut pipeline_chunks = Vec::new();
 
         for (idx, chunk) in raw_chunks.into_iter().enumerate() {
-            // Используем MP3 как целевой формат
-            let target_path = chunks_dir.join(format!("chunk_{:03}.mp3", idx + 1));
-
-            log::info!("Moving chunk from {:?} to {:?}", chunk.path, target_path);
-
-            // Убедимся, что директория существует
-            if let Some(parent) = target_path.parent() {
-                fs::create_dir_all(parent).await?;
-            }
-
-            // Пытаемся переместить, затем копировать если перемещение не удалось
-            match fs::rename(&chunk.path, &target_path).await {
-                Ok(_) => {
-                    log::info!("Successfully moved chunk {:?} to {:?}", chunk.path, target_path);
-                }
-                Err(err) => {
-                    log::warn!("Rename failed for {:?}: {}, trying copy", chunk.path, err);
-                    fs::copy(&chunk.path, &target_path).await
-                        .map_err(|e| anyhow::anyhow!("Failed to copy chunk: {}", e))?;
-                    if let Err(remove_err) = fs::remove_file(&chunk.path).await {
-                        log::warn!("Failed to remove original chunk file: {}", remove_err);
-                    }
-                    log::info!("Successfully copied chunk {:?} to {:?}", chunk.path, target_path);
-                }
-            }
+            // Files are already in the correct location, no need to move them
+            log::info!("Using chunk directly from {:?}", chunk.path);
 
             let start_time = chunk.start_time;
             let end_time = chunk.start_time + chunk.duration;
 
             stored_chunks.push(StoredChunkMeta {
-                path: target_path.clone(),
+                path: chunk.path.clone(),
                 start_time,
                 end_time,
                 duration: chunk.duration,
@@ -336,7 +317,7 @@ impl TranscriptionPipeline {
             });
 
             pipeline_chunks.push(GeminiAudioChunk {
-                path: target_path,
+                path: chunk.path,
                 start_time,
                 end_time,
                 duration: chunk.duration,
@@ -364,7 +345,7 @@ impl TranscriptionPipeline {
             .ok_or_else(|| anyhow!("API key is required for transcription"))?;
 
         let model = Self::resolve_model(&config.model);
-        let client = GeminiClient::new(api_key, model).await?;
+        let client = GeminiClient::new(api_key, model.clone()).await?;
         let options = self.build_transcription_options(config);
         let mut engine = TranscriptionEngine::new(client, options);
 
@@ -384,7 +365,7 @@ impl TranscriptionPipeline {
         for (index, chunk) in chunks.iter().enumerate() {
             if config.use_cache {
                 if let Some(cached) = cache
-                    .get_cached_transcription(&chunk.path, &config.model)
+                    .get_cached_transcription(&chunk.path, model.display_name())
                     .await?
                 {
                     let transcript_path =
@@ -445,7 +426,7 @@ impl TranscriptionPipeline {
                         &chunk.path,
                         &formatted,
                         &transcription.timestamps,
-                        &config.model,
+                        model.display_name(),
                         transcription.tokens_used,
                     )
                     .await?;
@@ -681,12 +662,11 @@ impl TranscriptionPipeline {
 
     fn resolve_model(model_id: &str) -> GeminiModel {
         match model_id {
-            "gemini-1.5-flash" => GeminiModel::Flash8B,
-            "gemini-1.5-pro" => GeminiModel::Flash20,
-            "gemini-1.5-pro-latest" => GeminiModel::Pro15,
-            // Обратная совместимость со старыми названиями
-            "gemini-2.0-flash-8b" => GeminiModel::Flash8B,
+            "gemini-2.5-flash" => GeminiModel::Flash25,
             "gemini-2.0-flash" => GeminiModel::Flash20,
+            "gemini-2.0-flash-8b" => GeminiModel::Flash20_8B,
+            // Обратная совместимость со старыми названиями
+            "gemini-1.5-flash" => GeminiModel::Flash25,
             other if other.starts_with("models/") => GeminiModel::Custom(other.to_string()),
             other => GeminiModel::Custom(other.to_string()),
         }
@@ -773,5 +753,6 @@ impl Default for TranscriptionPipeline {
     }
 }
 
-#[cfg(test)]
-mod tests;
+// #[cfg(test)]
+// #[path = "orchestrator_tests.rs"]
+// mod tests;

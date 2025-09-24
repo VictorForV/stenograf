@@ -8,19 +8,19 @@ export class ModelSelector {
   private readonly select: HTMLSelectElement;
   private readonly options: ModelOption[] = [
     {
-      id: 'gemini-2.0-flash-8b',
-      label: 'Gemini 2.0 Flash 8B (бесплатно)',
-      description: 'Быстрая модель с оптимальным качеством для большинства задач',
+      id: 'gemini-2.5-flash',
+      label: 'Gemini 2.5 Flash (рекомендуется)',
+      description: 'Актуальная модель с лучшим сочетанием скорости и качества',
     },
     {
       id: 'gemini-2.0-flash',
       label: 'Gemini 2.0 Flash',
-      description: 'Платная модель с повышенной точностью и контекстом',
+      description: 'Стабильная модель с расширенным контекстом для сложных задач',
     },
     {
-      id: 'gemini-1.5-pro',
-      label: 'Gemini 1.5 Pro',
-      description: 'Премиальная модель с максимальной точностью и контекстом',
+      id: 'gemini-2.0-flash-8b',
+      label: 'Gemini 2.0 Flash 8B (бесплатно)',
+      description: 'Экономичный вариант для быстрых транскрипций небольших файлов',
     },
   ];
 

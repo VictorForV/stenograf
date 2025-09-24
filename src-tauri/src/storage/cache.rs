@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use blake3::Hasher;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

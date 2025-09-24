@@ -48,6 +48,28 @@ export interface ProcessingResult {
   segments: SegmentInfo[];
 }
 
+export interface TranscriptionResult {
+  path: string;
+  text: string;
+  segment_index: number;
+  start_time: number;
+  confidence: number;
+}
+
+export interface TranscribeSegmentsResponse {
+  success: boolean;
+  transcriptions: TranscriptionResult[];
+  message: string;
+}
+
+export interface FullPipelineResponse {
+  success: boolean;
+  segments: SegmentInfo[];
+  transcriptions: TranscriptionResult[];
+  final_output: string;
+  message: string;
+}
+
 export interface SegmentInfo {
   path: string;
   duration: string;

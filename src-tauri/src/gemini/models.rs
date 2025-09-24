@@ -2,38 +2,38 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GeminiModel {
-    Flash8B,        // Free tier: gemini-2.0-flash-8b
-    Flash20,        // Paid: gemini-2.0-flash
-    Pro15,          // Paid: gemini-1.5-pro
+    Flash25,        // Latest: gemini-2.5-flash
+    Flash20,        // Stable: gemini-2.0-flash
+    Flash20_8B,     // Free tier: gemini-2.0-flash-8b
     Custom(String), // Custom model endpoint
 }
 
 impl GeminiModel {
     pub fn endpoint(&self) -> &str {
         match self {
-            Self::Flash8B => "models/gemini-1.5-flash:generateContent",  // Исправлено на актуальную модель
-            Self::Flash20 => "models/gemini-1.5-pro:generateContent",    // Исправлено на актуальную модель
-            Self::Pro15 => "models/gemini-1.5-pro-latest:generateContent", // Исправлено на актуальную модель
+            Self::Flash25 => "models/gemini-2.5-flash:generateContent",   // Актуальная модель 2.5
+            Self::Flash20 => "models/gemini-2.0-flash:generateContent",   // Стабильная модель 2.0
+            Self::Flash20_8B => "models/gemini-2.0-flash-8b:generateContent", // Бесплатная модель 2.0 8B
             Self::Custom(endpoint) => endpoint,
         }
     }
 
     pub fn get_limits(&self) -> ModelLimits {
         match self {
-            Self::Flash8B => ModelLimits {
-                requests_per_minute: 15,
-                tokens_per_minute: 1_000_000,
-                requests_per_day: 1500,
+            Self::Flash25 => ModelLimits {
+                requests_per_minute: 1000,
+                tokens_per_minute: 4_000_000,
+                requests_per_day: u32::MAX,
             },
             Self::Flash20 => ModelLimits {
                 requests_per_minute: 1000,
                 tokens_per_minute: 4_000_000,
                 requests_per_day: u32::MAX,
             },
-            Self::Pro15 => ModelLimits {
-                requests_per_minute: 360,
-                tokens_per_minute: 4_000_000,
-                requests_per_day: u32::MAX,
+            Self::Flash20_8B => ModelLimits {
+                requests_per_minute: 15,
+                tokens_per_minute: 1_000_000,
+                requests_per_day: 1500,
             },
             Self::Custom(_) => ModelLimits::default(),
         }
@@ -41,21 +41,21 @@ impl GeminiModel {
 
     pub fn display_name(&self) -> &str {
         match self {
-            Self::Flash8B => "Gemini 1.5 Flash",
-            Self::Flash20 => "Gemini 1.5 Pro",
-            Self::Pro15 => "Gemini 1.5 Pro Latest",
+            Self::Flash25 => "Gemini 2.5 Flash",
+            Self::Flash20 => "Gemini 2.0 Flash",
+            Self::Flash20_8B => "Gemini 2.0 Flash 8B",
             Self::Custom(_) => "Custom Model",
         }
     }
 
     pub fn is_free_tier(&self) -> bool {
-        matches!(self, Self::Flash8B)
+        matches!(self, Self::Flash20_8B)
     }
 }
 
 impl Default for GeminiModel {
     fn default() -> Self {
-        Self::Flash8B
+        Self::Flash25
     }
 }
 

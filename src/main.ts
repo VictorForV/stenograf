@@ -10,10 +10,35 @@ import type {
   FileInfo,
   ProcessingProgress,
   ProcessingResult,
-  OpenDialogOptions,
-  UIState,
-  DropZoneState
+  SegmentInfo,
+  TranscriptionResult,
+  TranscribeSegmentsResponse,
+  FullPipelineResponse
 } from './types';
+
+interface TranscriptionFileEntry {
+  path: string;
+  name: string;
+  text?: string;
+  startTime?: number;
+  segmentIndex?: number;
+  confidence?: number;
+}
+
+interface UIState {
+  selectedFile: string | null;
+  transcriptionFiles: TranscriptionFileEntry[];
+  isProcessing: boolean;
+  currentStage: string | null;
+  progress: number;
+  lastOutputPath: string | null;
+  audioSegments: SegmentInfo[];
+  workingDirectory: string | null;
+  currentStep: number;
+  stepStatuses: {
+    [key: number]: 'pending' | 'active' | 'completed' | 'error'
+  };
+}
 
 // Add loading indicator
 console.log('Загрузка Помощника транскрипции...');
@@ -35,17 +60,32 @@ async function initApp() {
     (window as any).app = app;
 
     console.log('🧠 Initializing pipeline controls...');
-    const modelSelector = new ModelSelector('pipelineModelSelect');
-    const apiKeyManager = new ApiKeyManager(invoke);
-    const pipelineControl = new PipelineControl(
-      invoke,
-      listen,
-      () => app.getSelectedFile(),
-      modelSelector,
-      apiKeyManager,
-    );
+    // Попробуем найти элемент селектора модели, но не будем падать если его нет
+    let modelSelector: ModelSelector | null = null;
+    try {
+      modelSelector = new ModelSelector('transcribeModelSelect');
+    } catch (error) {
+      console.warn('ModelSelector не найден, будет инициализирован позже:', error);
+    }
 
-    await pipelineControl.initialize();
+    const pipelineStartBtn = document.getElementById('pipelineStartBtn');
+    if (pipelineStartBtn) {
+      try {
+        const apiKeyManager = new ApiKeyManager(invoke);
+        const pipelineControl = new PipelineControl(
+          invoke,
+          listen,
+          () => app.getSelectedFile(),
+          modelSelector,
+          apiKeyManager,
+        );
+        await pipelineControl.initialize();
+      } catch (pipelineError) {
+        console.warn('Pipeline UI initialization skipped:', pipelineError);
+      }
+    } else {
+      console.info('Pipeline controls not detected in DOM, skipping initialization');
+    }
     console.log('✅ App initialization complete');
   } catch (error) {
     console.error('❌ Не удалось загрузить API Tauri:', error);
@@ -60,7 +100,16 @@ class TranscriptionAssistant {
     isProcessing: false,
     currentStage: null,
     progress: 0,
-    lastOutputPath: null
+    lastOutputPath: null,
+    audioSegments: [],
+    workingDirectory: null,
+    currentStep: 1,
+    stepStatuses: {
+      1: 'pending',
+      2: 'pending',
+      3: 'pending',
+      4: 'pending'
+    }
   };
 
   private invoke: TauriApi['invoke'];
@@ -75,36 +124,60 @@ class TranscriptionAssistant {
     this.invoke = invoke;
     this.open = open;
     this.listen = listen;
+    this.initializeSteps();
     this.initializeEventListeners();
     this.setupTauriEventListeners();
+  }
+
+  private initializeSteps() {
+    this.setStepStatus(1, 'pending');
+    this.setStepStatus(2, 'pending');
+    this.setStepStatus(3, 'pending');
+    this.setStepStatus(4, 'pending');
   }
 
   private initializeEventListeners() {
     console.log('🔧 Initializing event listeners...');
     
+    // Пошаговый интерфейс - Раздел 1
     const selectFileBtn = document.getElementById('selectFileBtn')!;
-    const startProcessingBtn = document.getElementById('startProcessingBtn')!;
-    const selectTranscriptionBtn = document.getElementById('selectTranscriptionBtn')!;
-    const clearAllBtn = document.getElementById('clearAllBtn')!;
+
+    // Пошаговый интерфейс - Раздел 2
+    const startSplittingBtn = document.getElementById('startSplittingBtn')!;
+
+    // Пошаговый интерфейс - Раздел 3
+    const saveApiKeyBtn = document.getElementById('saveApiKeyBtn')!;
+    const transcribeAllBtn = document.getElementById('transcribeAllBtn')!;
+    const transcribeSelectedBtn = document.getElementById('transcribeSelectedBtn')!;
+
+    // Пошаговый интерфейс - Раздел 4
     const mergeBtn = document.getElementById('mergeBtn')!;
-    const exportBtn = document.getElementById('exportBtn')!;
+    const previewBtn = document.getElementById('previewBtn')!;
     const selectOutputPathBtn = document.getElementById('selectOutputPathBtn')!;
-    const timecodeFormat = document.getElementById('timecodeFormat') as HTMLSelectElement;
+
+    // Главная кнопка полного пайплайна
+    const runFullPipelineBtn = document.getElementById('runFullPipelineBtn')!;
+
+    // Элементы форматирования и экспорта (совместимость)
+    const timecodeFormat = document.getElementById('mergeTimecodeFormat') as HTMLSelectElement;
     const fileDropZone = document.getElementById('fileDropZone')!;
-    const transcriptionDropZone = document.getElementById('transcriptionDropZone')!;
 
     console.log('🔧 Elements found:');
     console.log('- fileDropZone:', fileDropZone ? 'found' : 'NOT FOUND');
-    console.log('- transcriptionDropZone:', transcriptionDropZone ? 'found' : 'NOT FOUND');
 
+    // Пошаговый интерфейс - обработчики событий
     selectFileBtn.addEventListener('click', this.selectFile.bind(this));
-    startProcessingBtn.addEventListener('click', this.startProcessing.bind(this));
-    selectTranscriptionBtn.addEventListener('click', this.selectTranscriptionFiles.bind(this));
-    clearAllBtn.addEventListener('click', this.clearAllTranscriptions.bind(this));
+    startSplittingBtn.addEventListener('click', this.startSplitting.bind(this));
+    saveApiKeyBtn.addEventListener('click', this.saveApiKey.bind(this));
+    transcribeAllBtn.addEventListener('click', this.transcribeAllSegments.bind(this));
+    transcribeSelectedBtn.addEventListener('click', this.transcribeSelectedSegments.bind(this));
     mergeBtn.addEventListener('click', this.mergeTranscriptions.bind(this));
-    exportBtn.addEventListener('click', this.exportResults.bind(this));
+    previewBtn.addEventListener('click', this.previewMergedTranscription.bind(this));
     selectOutputPathBtn.addEventListener('click', this.selectOutputPath.bind(this));
-    timecodeFormat.addEventListener('change', this.handleTimecodeFormatChange.bind(this));
+    runFullPipelineBtn.addEventListener('click', this.runFullPipeline.bind(this));
+    if (timecodeFormat) {
+      timecodeFormat.addEventListener('change', this.handleTimecodeFormatChange.bind(this));
+    }
 
     // Setup Tauri file drop listeners
     console.log('🔧 Setting up Tauri file drop listeners...');
@@ -146,8 +219,24 @@ class TranscriptionAssistant {
         this.showFileLoadingState(true);
 
         this.state.selectedFile = selected;
+        this.state.lastOutputPath = null;
+
+        const outputPathInput = document.getElementById('outputPath') as HTMLInputElement | null;
+        if (outputPathInput) {
+          outputPathInput.value = '';
+        }
+
+        const defaultDirectory = this.getParentFolder(selected);
+        if (defaultDirectory && outputPathInput) {
+          outputPathInput.value = defaultDirectory;
+          this.state.lastOutputPath = defaultDirectory;
+        }
+
         await this.displayFileInfo(selected);
-        (document.getElementById('startProcessingBtn') as HTMLButtonElement).disabled = false;
+        this.setStepStatus(1, 'completed');
+        this.enableStep(2);
+        // Включить кнопку полного пайплайна
+        (document.getElementById('runFullPipelineBtn') as HTMLButtonElement).disabled = false;
       }
     } catch (error) {
       console.error('Ошибка выбора файла:', error);
@@ -194,33 +283,18 @@ class TranscriptionAssistant {
     }
   }
 
-  private async startProcessing() {
-    if (!this.selectedFile) return;
-
-    const maxDuration = parseInt((document.getElementById('maxDuration') as HTMLInputElement).value);
-    const useSilenceDetection = (document.getElementById('silenceDetection') as HTMLInputElement).checked;
-
-    try {
-      document.getElementById('progressSection')!.style.display = 'block';
-      (document.getElementById('startProcessingBtn') as HTMLButtonElement).disabled = true;
-
-      await this.invoke('start_audio_processing', {
-        filePath: this.selectedFile,
-        maxDuration: maxDuration * 60, // Convert to seconds
-        useSilenceDetection
-      });
-    } catch (error) {
-      console.error('Ошибка запуска обработки:', error);
-      (document.getElementById('startProcessingBtn') as HTMLButtonElement).disabled = false;
-    }
-  }
 
   private updateProgress(progress: number, message: string) {
-    const progressFill = document.getElementById('progressFill')!;
-    const progressText = document.getElementById('progressText')!;
+    const progressFill = document.getElementById('progressFill');
+    const progressText = document.getElementById('progressText');
 
-    progressFill.style.width = `${progress}%`;
-    progressText.textContent = message;
+    if (progressFill) {
+      (progressFill as HTMLElement).style.width = `${progress}%`;
+    }
+
+    if (progressText) {
+      progressText.textContent = message;
+    }
   }
 
   private updateFFmpegDownloadProgress(progress: number, message: string) {
@@ -254,18 +328,27 @@ class TranscriptionAssistant {
     this.updateProgress(100, 'Обработка завершена!');
     
     // Add green gradient to completed progress bar
-    const progressFill = document.getElementById('progressFill')!;
-    progressFill.classList.add('completed');
-    
-    (document.getElementById('startProcessingBtn') as HTMLButtonElement).disabled = false;
-    
-    // Показать раздел результатов и отобразить обработанные сегменты
-    document.getElementById('resultsSection')!.style.display = 'block';
+    const progressFill = document.getElementById('progressFill');
+    if (progressFill) {
+      progressFill.classList.add('completed');
+    }
+    // Показать раздел результатов и отобразить обработанные сегменты (если элемент существует)
+    const legacyResultsSection = document.getElementById('resultsSection');
+    if (legacyResultsSection) {
+      legacyResultsSection.style.display = 'block';
+    }
     this.displayProcessingResults(result);
   }
 
   private displayProcessingResults(result: any) {
-    const resultsDiv = document.getElementById('processingResults')!;
+    const resultsDiv = document.getElementById('processingResults');
+    if (!resultsDiv) {
+      // Современный интерфейс работает через onSplittingComplete
+      if (result) {
+        this.onSplittingComplete(result);
+      }
+      return;
+    }
     resultsDiv.innerHTML = '';
 
     if (result.segments && Array.isArray(result.segments)) {
@@ -344,23 +427,15 @@ class TranscriptionAssistant {
 
 
   private getParentFolder(filePath: string): string {
-    // Debug the input path
-    console.log('getParentFolder input:', filePath);
-    console.log('getParentFolder input length:', filePath.length);
-    
-    // Find the last occurrence of either slash type
     const lastBackslash = filePath.lastIndexOf('\\');
     const lastForwardSlash = filePath.lastIndexOf('/');
     const lastSlashIndex = Math.max(lastBackslash, lastForwardSlash);
-    
+
     if (lastSlashIndex === -1) {
-      console.log('No slash found, returning input');
       return filePath;
     }
-    
-    const result = filePath.substring(0, lastSlashIndex);
-    console.log('getParentFolder result:', result);
-    return result;
+
+    return filePath.substring(0, lastSlashIndex);
   }
 
   private truncatePath(path: string, maxLength: number = 50): string {
@@ -368,35 +443,46 @@ class TranscriptionAssistant {
     return '...' + path.slice(-(maxLength - 3));
   }
 
-  private async selectTranscriptionFiles() {
-    try {
-      const selected = await this.open({
-        multiple: true,
-        filters: [{
-          name: 'Текстовые файлы',
-          extensions: ['txt', 'srt', 'md']
-        }]
-      });
+  private getFileName(path: string): string {
+    return path.split(/[\\/]/).pop() || path;
+  }
 
-      if (selected && Array.isArray(selected)) {
-        // Sort files automatically by numeric sequence
-        this.transcriptionFiles = this.sortTranscriptionFiles(selected);
-        this.displayTranscriptionFiles();
-        this.setDefaultOutputPath();
-        (document.getElementById('mergeBtn') as HTMLButtonElement).disabled = false;
-      }
-    } catch (error) {
-      console.error('Ошибка выбора файлов транскрипции:', error);
+  private createTranscriptionEntry(
+    path: string,
+    overrides: Partial<TranscriptionFileEntry> = {}
+  ): TranscriptionFileEntry {
+    return {
+      path,
+      name: this.getFileName(path),
+      ...overrides,
+    };
+  }
+
+  private updateTranscriptionControls() {
+    const hasFiles = this.state.transcriptionFiles.length > 0;
+    const mergeBtn = document.getElementById('mergeBtn') as HTMLButtonElement | null;
+    const previewBtn = document.getElementById('previewBtn') as HTMLButtonElement | null;
+
+    if (mergeBtn) {
+      mergeBtn.disabled = !hasFiles;
+    }
+
+    if (previewBtn) {
+      previewBtn.disabled = !hasFiles;
     }
   }
 
+
   private setDefaultOutputPath() {
-    if (this.transcriptionFiles.length > 0) {
-      const firstFilePath = this.transcriptionFiles[0];
-      const directory = firstFilePath.substring(0, firstFilePath.lastIndexOf('/'));
-      const outputPathInput = document.getElementById('outputPath') as HTMLInputElement;
-      if (!this.lastOutputPath) {
-        outputPathInput.value = directory;
+    if (this.state.transcriptionFiles.length > 0) {
+      const firstEntry = this.state.transcriptionFiles[0];
+      if (firstEntry) {
+        const directory = this.getParentFolder(firstEntry.path);
+        const outputPathInput = document.getElementById('outputPath') as HTMLInputElement | null;
+        if (!this.state.lastOutputPath && directory && outputPathInput) {
+          outputPathInput.value = directory;
+          this.state.lastOutputPath = directory;
+        }
       }
     }
   }
@@ -406,11 +492,11 @@ class TranscriptionAssistant {
       const selected = await this.open({
         directory: true,
         multiple: false,
-        defaultPath: this.lastOutputPath || undefined
+        defaultPath: this.state.lastOutputPath || undefined
       });
 
       if (selected && typeof selected === 'string') {
-        this.lastOutputPath = selected;
+        this.state.lastOutputPath = selected;
         const outputPathInput = document.getElementById('outputPath') as HTMLInputElement;
         outputPathInput.value = selected;
       }
@@ -420,9 +506,13 @@ class TranscriptionAssistant {
   }
 
   private handleTimecodeFormatChange() {
-    const timecodeFormat = document.getElementById('timecodeFormat') as HTMLSelectElement;
-    const customGroup = document.getElementById('customTimecodeGroup')!;
-    
+    const timecodeFormat = document.getElementById('mergeTimecodeFormat') as HTMLSelectElement | null;
+    const customGroup = document.getElementById('customTimecodeGroup');
+
+    if (!timecodeFormat || !customGroup) {
+      return;
+    }
+
     if (timecodeFormat.value === 'custom') {
       customGroup.style.display = 'block';
     } else {
@@ -431,36 +521,44 @@ class TranscriptionAssistant {
   }
 
   private displayTranscriptionFiles() {
-    const listElement = document.getElementById('transcriptionList')!;
+    const listElement = document.getElementById('transcriptionList');
+    if (!listElement) {
+      return;
+    }
+
     listElement.innerHTML = '';
 
-    this.transcriptionFiles.forEach((file, index) => {
+    this.state.transcriptionFiles.forEach((entry, index) => {
       const fileItem = document.createElement('div');
       fileItem.className = 'file-item';
-      
-      // Create info container
+
       const fileInfo = document.createElement('div');
       fileInfo.className = 'file-item-info';
-      
-      // Create order number
+
       const orderDiv = document.createElement('div');
       orderDiv.className = 'file-item-order';
       orderDiv.textContent = (index + 1).toString();
-      
-      // Create file name
+
       const fileName = document.createElement('span');
       fileName.className = 'file-item-name';
-      fileName.textContent = file.split('/').pop() || '';
-      
-      // Assemble info
+      fileName.textContent = entry.name;
+
+      const snippet = document.createElement('div');
+      snippet.className = 'file-item-snippet';
+      if (entry.text) {
+        const preview = entry.text.trim();
+        snippet.textContent = preview.length > 120 ? `${preview.slice(0, 117)}…` : preview;
+      } else {
+        snippet.textContent = 'Текст недоступен. Будет загружен при необходимости.';
+      }
+
       fileInfo.appendChild(orderDiv);
       fileInfo.appendChild(fileName);
-      
-      // Create actions container
+      fileInfo.appendChild(snippet);
+
       const actionsDiv = document.createElement('div');
       actionsDiv.className = 'file-item-actions';
-      
-      // Create up button
+
       const upButton = document.createElement('button');
       upButton.className = 'icon-btn';
       upButton.onclick = () => this.moveFileUp(index);
@@ -471,20 +569,18 @@ class TranscriptionAssistant {
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path>
         </svg>
       `;
-      
-      // Create down button
+
       const downButton = document.createElement('button');
       downButton.className = 'icon-btn';
       downButton.onclick = () => this.moveFileDown(index);
-      downButton.disabled = index === this.transcriptionFiles.length - 1;
+      downButton.disabled = index === this.state.transcriptionFiles.length - 1;
       downButton.title = 'Переместить вниз';
       downButton.innerHTML = `
         <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
         </svg>
       `;
-      
-      // Create delete button
+
       const deleteButton = document.createElement('button');
       deleteButton.className = 'icon-btn';
       deleteButton.onclick = () => this.removeTranscriptionFile(index);
@@ -494,60 +590,52 @@ class TranscriptionAssistant {
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
         </svg>
       `;
-      
-      // Assemble actions
+
       actionsDiv.appendChild(upButton);
       actionsDiv.appendChild(downButton);
       actionsDiv.appendChild(deleteButton);
-      
-      // Assemble final item
+
       fileItem.appendChild(fileInfo);
       fileItem.appendChild(actionsDiv);
-      
+
       listElement.appendChild(fileItem);
     });
-    
-    // Update button states
-    const clearAllBtn = document.getElementById('clearAllBtn') as HTMLButtonElement;
-    const mergeBtn = document.getElementById('mergeBtn') as HTMLButtonElement;
-    const hasFiles = this.transcriptionFiles.length > 0;
-    
-    clearAllBtn.disabled = !hasFiles;
-    mergeBtn.disabled = !hasFiles;
+
+    this.updateTranscriptionControls();
   }
 
   private moveFileUp(index: number) {
     if (index > 0) {
-      const file = this.transcriptionFiles[index];
-      this.transcriptionFiles.splice(index, 1);
-      this.transcriptionFiles.splice(index - 1, 0, file);
+      const file = this.state.transcriptionFiles[index];
+      this.state.transcriptionFiles.splice(index, 1);
+      this.state.transcriptionFiles.splice(index - 1, 0, file);
       this.displayTranscriptionFiles();
     }
   }
 
   private moveFileDown(index: number) {
-    if (index < this.transcriptionFiles.length - 1) {
-      const file = this.transcriptionFiles[index];
-      this.transcriptionFiles.splice(index, 1);
-      this.transcriptionFiles.splice(index + 1, 0, file);
+    if (index < this.state.transcriptionFiles.length - 1) {
+      const file = this.state.transcriptionFiles[index];
+      this.state.transcriptionFiles.splice(index, 1);
+      this.state.transcriptionFiles.splice(index + 1, 0, file);
       this.displayTranscriptionFiles();
     }
   }
 
   public removeTranscriptionFile(index: number) {
-    this.transcriptionFiles.splice(index, 1);
+    this.state.transcriptionFiles.splice(index, 1);
     this.displayTranscriptionFiles();
   }
 
   public clearAllTranscriptions() {
-    this.transcriptionFiles = [];
+    this.state.transcriptionFiles = [];
     this.displayTranscriptionFiles();
   }
 
   public async openFolder(filePath: string) {
     try {
       // Получить каталог, содержащий файл
-      const directory = filePath.substring(0, filePath.lastIndexOf('/'));
+      const directory = this.getParentFolder(filePath);
       await this.invoke('open_folder', { path: directory });
     } catch (error) {
       console.error('Ошибка открытия папки:', error);
@@ -578,39 +666,92 @@ class TranscriptionAssistant {
   }
 
   private async mergeTranscriptions() {
-    if (this.transcriptionFiles.length === 0) return;
+    if (this.state.transcriptionFiles.length === 0) {
+      return;
+    }
 
-    const mergeBtn = document.getElementById('mergeBtn') as HTMLButtonElement;
-    const originalText = mergeBtn.textContent;
-    
+    const mergeBtn = document.getElementById('mergeBtn') as HTMLButtonElement | null;
+    const originalText = mergeBtn?.textContent ?? '';
+
+    const selectedEntries = this.getSelectedTranscriptionEntries();
+    if (selectedEntries.length === 0) {
+      this.showError('Выберите минимум одну транскрипцию для объединения');
+      return;
+    }
+
+    const outputFormatSelect = document.getElementById('mergeOutputFormat') as HTMLSelectElement | null;
+    if (!outputFormatSelect) {
+      this.showError('Не удалось определить формат вывода');
+      return;
+    }
+
+    const outputPathInput = document.getElementById('outputPath') as HTMLInputElement | null;
+    const fileNameInput = document.getElementById('outputFileName') as HTMLInputElement | null;
+    const timecodeFormatSelect = document.getElementById('mergeTimecodeFormat') as HTMLSelectElement | null;
+    const customTimecodeInput = document.getElementById('customTimecodeFormat') as HTMLInputElement | null;
+    const includeExtendedInfoCheckbox = document.getElementById('includeExtendedInfo') as HTMLInputElement | null;
+
+    if (!outputPathInput || !fileNameInput || !timecodeFormatSelect || !includeExtendedInfoCheckbox) {
+      this.showError('Интерфейс экспорта настроен некорректно');
+      return;
+    }
+
+    const outputPath = (outputPathInput.value || this.state.lastOutputPath || '').trim();
+    if (!outputPath) {
+      this.showError('Выберите папку для сохранения результата');
+      return;
+    }
+
+    const fileName = (fileNameInput.value || 'merged_transcription').trim();
+    const outputFormat = outputFormatSelect.value;
+    const timecodeFormat = timecodeFormatSelect.value;
+    const customTimecodeFormat = timecodeFormat === 'custom'
+      ? (customTimecodeInput?.value.trim() || null)
+      : null;
+    const includeExtendedInfo = includeExtendedInfoCheckbox.checked;
+
+    const filePaths = selectedEntries.map((entry) => entry.path);
+
     try {
-      mergeBtn.disabled = true;
-      mergeBtn.textContent = '🔄 Объединяем...';
-      
-      const outputFormat = (document.getElementById('outputFormat') as HTMLSelectElement).value;
-      
-      const result = await this.invoke('merge_transcriptions', {
-        files: this.transcriptionFiles,
-        outputFormat
+      if (mergeBtn) {
+        mergeBtn.disabled = true;
+        mergeBtn.textContent = '🔄 Объединяем...';
+      }
+
+      await this.invoke('merge_transcriptions', {
+        files: filePaths,
+        output_format: outputFormat,
       });
 
-      console.log('Объединение завершено:', result);
-      mergeBtn.textContent = '✅ Объединено!';
-      (document.getElementById('exportBtn') as HTMLButtonElement).disabled = false;
-      
-      // Показать сообщение об успехе
-      this.showMergeStatus('✅ Транскрипции успешно объединены! Готово к экспорту.', 'success');
-      
-      setTimeout(() => {
-        mergeBtn.textContent = originalText;
+      const exportResult = await this.invoke('export_merged_transcription', {
+        output_path: outputPath,
+        file_name: fileName,
+        output_format: outputFormat,
+        timecode_format: timecodeFormat,
+        custom_timecode_format: customTimecodeFormat,
+        include_extended_info: includeExtendedInfo,
+      }) as { path?: string; message?: string };
+
+      this.state.lastOutputPath = outputPath;
+      if (mergeBtn) {
+        mergeBtn.textContent = '✅ Объединено!';
         mergeBtn.disabled = false;
-      }, 2000);
-      
+        setTimeout(() => {
+          mergeBtn.textContent = originalText;
+        }, 2000);
+      }
+
+      const exportedPath = exportResult?.path || `${outputPath}/${fileName}`;
+      this.showMergeStatus(`✅ Экспорт завершен: ${exportedPath}`, 'success');
+      this.updateMergeResults(exportedPath, exportResult?.message);
+      this.setStepStatus(4, 'completed');
     } catch (error) {
       console.error('Ошибка объединения транскрипций:', error);
-      mergeBtn.textContent = originalText;
-      mergeBtn.disabled = false;
-      
+      if (mergeBtn) {
+        mergeBtn.textContent = originalText;
+        mergeBtn.disabled = false;
+      }
+
       const errorMessage = error instanceof Error ? error.message : 'Произошла неизвестная ошибка';
       this.showMergeStatus(`❌ Ошибка объединения транскрипций: ${errorMessage}`, 'error');
     }
@@ -634,82 +775,48 @@ class TranscriptionAssistant {
     }, 5000);
   }
 
-  private async exportResults() {
-    const exportBtn = document.getElementById('exportBtn') as HTMLButtonElement;
-    const outputPathInput = document.getElementById('outputPath') as HTMLInputElement;
-    const outputFileNameInput = document.getElementById('outputFileName') as HTMLInputElement;
-    const outputFormatSelect = document.getElementById('outputFormat') as HTMLSelectElement;
-    const timecodeFormatSelect = document.getElementById('timecodeFormat') as HTMLSelectElement;
-    const customTimecodeFormatInput = document.getElementById('customTimecodeFormat') as HTMLInputElement;
-    const includeExtendedInfoCheckbox = document.getElementById('includeExtendedInfo') as HTMLInputElement;
-    
-    const originalText = exportBtn.textContent;
-    
-    // Валидация
-    if (!outputPathInput.value.trim()) {
-      alert('Пожалуйста, выберите папку для сохранения');
+  private updateMergeResults(filePath: string, message?: string) {
+    const resultsSection = document.getElementById('mergeResults');
+    const infoContainer = document.getElementById('mergeResultInfo');
+
+    if (!resultsSection || !infoContainer) {
       return;
     }
-    
-    if (!outputFileNameInput.value.trim()) {
-      alert('Пожалуйста, укажите имя файла');
-      return;
-    }
-    
-    try {
-      exportBtn.disabled = true;
-      exportBtn.textContent = '📤 Экспортируем...';
-      
-      const result = await this.invoke('export_merged_transcription', {
-        outputPath: outputPathInput.value,
-        fileName: outputFileNameInput.value,
-        outputFormat: outputFormatSelect.value,
-        timecodeFormat: timecodeFormatSelect.value,
-        customTimecodeFormat: timecodeFormatSelect.value === 'custom' ? customTimecodeFormatInput.value : null,
-        includeExtendedInfo: includeExtendedInfoCheckbox.checked
+
+    resultsSection.style.display = 'block';
+
+    const truncatedPath = this.truncatePath(filePath, 80);
+    this.state.lastOutputPath = this.getParentFolder(filePath);
+
+    infoContainer.innerHTML = `
+      <div class="result-path">
+        <span class="result-label">Файл сохранён:</span>
+        <span class="result-value" title="${filePath}">${truncatedPath}</span>
+      </div>
+      <div class="result-actions">
+        <button class="btn btn-secondary" data-action="open">Открыть папку</button>
+        <button class="btn btn-secondary" data-action="copy">Скопировать путь</button>
+      </div>
+      ${message ? `<div class="result-message">${message}</div>` : ''}
+    `;
+
+    const openBtn = infoContainer.querySelector('button[data-action="open"]') as HTMLButtonElement | null;
+    if (openBtn) {
+      openBtn.addEventListener('click', () => {
+        this.openFolder(filePath);
       });
-      console.log('Экспорт завершен:', result);
-      
-      exportBtn.textContent = '✅ Экспортировано!';
-      
-      // Показать сообщение об успехе
-      const message = result?.path 
-        ? `✅ Файл успешно экспортирован в: ${result.path}`
-        : '✅ Экспорт завершен успешно!';
-      this.showExportStatus(message, 'success');
-      
-      setTimeout(() => {
-        exportBtn.textContent = originalText;
-        exportBtn.disabled = false;
-      }, 2000);
-      
-    } catch (error) {
-      console.error('Ошибка экспорта:', error);
-      exportBtn.textContent = originalText;
-      exportBtn.disabled = false;
-      
-      const errorMessage = error instanceof Error ? error.message : 'Произошла неизвестная ошибка';
-      this.showExportStatus(`❌ Ошибка экспорта файла: ${errorMessage}`, 'error');
+    }
+
+    const copyBtn = infoContainer.querySelector('button[data-action="copy"]') as HTMLButtonElement | null;
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        navigator.clipboard.writeText(filePath);
+        this.showMergeStatus('Путь к файлу скопирован в буфер обмена', 'success');
+      });
     }
   }
 
-  private showExportStatus(message: string, type: 'success' | 'error') {
-    const statusDiv = document.createElement('div');
-    statusDiv.className = `status status-${type}`;
-    statusDiv.textContent = message;
-    
-    const exportCard = document.querySelector('.card:has(#exportBtn)');
-    const existingStatus = exportCard?.querySelector('.status');
-    if (existingStatus) {
-      existingStatus.remove();
-    }
-    
-    exportCard?.appendChild(statusDiv);
-    
-    setTimeout(() => {
-      statusDiv.remove();
-    }, 7000);
-  }
+
 
   private async setupTauriFileDrop() {
     console.log('🔧 Setting up Tauri file drop...');
@@ -744,7 +851,10 @@ class TranscriptionAssistant {
         // Handle media files
         if (mediaFiles.length > 0) {
           console.log('🎵 Processing media files:', mediaFiles);
-          this.handleMediaFiles(mediaFiles);
+          this.handleMediaFiles(mediaFiles).catch((error) => {
+            console.error('Ошибка обработки медиафайлов из drag-and-drop:', error);
+            this.showFileErrorState('Не удалось обработать файл. Попробуйте еще раз.');
+          });
         }
         
         // Handle transcription files  
@@ -763,7 +873,7 @@ class TranscriptionAssistant {
   }
 
 
-  private handleMediaFiles(filePaths: string[]) {
+  private async handleMediaFiles(filePaths: string[]) {
     console.log('🎵 Media file handler called with files:', filePaths.length);
     
     if (filePaths.length > 0) {
@@ -772,10 +882,25 @@ class TranscriptionAssistant {
       
       // Show loading state
       this.showFileLoadingState(true);
-      
-      this.selectedFile = filePath;
-      this.displayFileInfo(filePath);
-      (document.getElementById('startProcessingBtn') as HTMLButtonElement).disabled = false;
+
+      this.state.selectedFile = filePath;
+      this.state.lastOutputPath = null;
+
+      const outputPathInput = document.getElementById('outputPath') as HTMLInputElement | null;
+      if (outputPathInput) {
+        outputPathInput.value = '';
+      }
+
+      const defaultDirectory = this.getParentFolder(filePath);
+      if (defaultDirectory && outputPathInput) {
+        outputPathInput.value = defaultDirectory;
+        this.state.lastOutputPath = defaultDirectory;
+      }
+
+      await this.displayFileInfo(filePath);
+      this.setStepStatus(1, 'completed');
+      this.enableStep(2);
+      (document.getElementById('runFullPipelineBtn') as HTMLButtonElement).disabled = false;
     }
   }
 
@@ -836,10 +961,13 @@ class TranscriptionAssistant {
     
     if (filePaths.length > 0) {
       // Sort files automatically by numeric sequence
-      this.transcriptionFiles = this.sortTranscriptionFiles(filePaths);
+      const sorted = this.sortTranscriptionFiles(filePaths);
+      this.state.transcriptionFiles = sorted.map((path) => this.createTranscriptionEntry(path));
       this.displayTranscriptionFiles();
       this.setDefaultOutputPath();
-      (document.getElementById('mergeBtn') as HTMLButtonElement).disabled = false;
+      this.enableStep(4);
+      this.setStepStatus(4, 'active');
+      this.updateTranscriptionControls();
     }
   }
 
@@ -896,6 +1024,628 @@ class TranscriptionAssistant {
     }
     
     return null;
+  }
+
+  // ========== МЕТОДЫ ПОШАГОВОГО ПАЙПЛАЙНА ==========
+
+  // Раздел 2: Деление файла
+  private async startSplitting() {
+    if (!this.state.selectedFile) {
+      this.showError('Сначала выберите файл');
+      return;
+    }
+
+    this.setStepStatus(2, 'active');
+
+    const maxDuration = parseInt((document.getElementById('maxDuration') as HTMLInputElement).value);
+    const useSilenceDetection = (document.getElementById('silenceDetection') as HTMLInputElement).checked;
+
+    try {
+      // Показать прогресс
+      const progressDiv = document.getElementById('splittingProgress')!;
+      progressDiv.style.display = 'block';
+
+      // Отключить кнопку
+      (document.getElementById('startSplittingBtn') as HTMLButtonElement).disabled = true;
+
+      // Запуск деления файла через Tauri
+      const result = await this.invoke('start_audio_processing', {
+        filePath: this.state.selectedFile,
+        maxDuration: maxDuration * 60, // Конвертировать в секунды
+        useSilenceDetection: useSilenceDetection
+      }) as ProcessingResult;
+
+      // Обработка результата
+      this.onSplittingComplete(result);
+
+    } catch (error) {
+      console.error('Ошибка деления файла:', error);
+      this.setStepStatus(2, 'error');
+      this.showError('Ошибка деления файла: ' + error);
+      (document.getElementById('startSplittingBtn') as HTMLButtonElement).disabled = false;
+    }
+  }
+
+  private onSplittingComplete(result: any) {
+    console.log('Деление завершено:', result);
+
+    this.state.audioSegments = result.segments || [];
+    this.state.workingDirectory = this.extractWorkingDirectory(result);
+
+    if (!this.state.lastOutputPath && this.state.workingDirectory) {
+      const outputPathInput = document.getElementById('outputPath') as HTMLInputElement | null;
+      if (outputPathInput) {
+        outputPathInput.value = this.state.workingDirectory;
+      }
+      this.state.lastOutputPath = this.state.workingDirectory;
+    }
+
+    // Скрыть прогресс
+    const progressDiv = document.getElementById('splittingProgress')!;
+    progressDiv.style.display = 'none';
+
+    // Показать результаты
+    const resultsDiv = document.getElementById('splittingResults')!;
+    resultsDiv.style.display = 'block';
+
+    const segmentsList = document.getElementById('segmentsList')!;
+    this.populateSegmentsList(segmentsList);
+
+    // Завершить шаг 2 и включить шаг 3
+    this.setStepStatus(2, 'completed');
+    this.enableStep(3);
+
+    // Включить кнопку деления
+    (document.getElementById('startSplittingBtn') as HTMLButtonElement).disabled = false;
+  }
+
+  private populateSegmentsList(container: HTMLElement) {
+    container.innerHTML = '';
+
+    this.state.audioSegments.forEach((segment, index) => {
+      const segmentDiv = document.createElement('div');
+      segmentDiv.className = 'segment-item';
+
+      const filename = segment.path ? segment.path.split(/[\\/]/).pop() : `segment_${index + 1}`;
+      const duration = segment.duration || 'неизвестно';
+
+      segmentDiv.innerHTML = `
+        <div class="segment-info">
+          <div class="segment-number">${index + 1}</div>
+          <div class="segment-details">
+            <div class="segment-name">${filename}</div>
+            <div class="segment-duration">${duration}</div>
+          </div>
+        </div>
+        <input type="checkbox" class="segment-checkbox" data-index="${index}" checked>
+      `;
+
+      container.appendChild(segmentDiv);
+    });
+  }
+
+  private extractWorkingDirectory(result: any): string | null {
+    if (result.segments && result.segments.length > 0) {
+      const firstSegmentPath = result.segments[0].path;
+      if (firstSegmentPath) {
+        const lastSlashIndex = Math.max(
+          firstSegmentPath.lastIndexOf('\\'),
+          firstSegmentPath.lastIndexOf('/')
+        );
+        if (lastSlashIndex !== -1) {
+          return firstSegmentPath.substring(0, lastSlashIndex);
+        }
+      }
+    }
+    return null;
+  }
+
+  // Раздел 3: Транскрибирование
+  private async saveApiKey() {
+    const apiKeyInput = document.getElementById('apiKeyInput') as HTMLInputElement;
+    const apiKey = apiKeyInput.value.trim();
+
+    if (!apiKey) {
+      this.showApiKeyStatus('Введите API ключ', 'error');
+      return;
+    }
+
+    try {
+      await this.invoke('save_api_key', { apiKey });
+      this.showApiKeyStatus('API ключ сохранен', 'success');
+      this.checkTranscriptionReadiness();
+    } catch (error) {
+      console.error('Ошибка сохранения API ключа:', error);
+      this.showApiKeyStatus('Ошибка сохранения API ключа', 'error');
+    }
+  }
+
+  private showApiKeyStatus(message: string, type: 'success' | 'error' | 'info') {
+    const statusDiv = document.getElementById('apiKeyStatus')!;
+    statusDiv.className = `status status-${type}`;
+    statusDiv.textContent = message;
+    statusDiv.style.display = 'block';
+
+    setTimeout(() => {
+      statusDiv.style.display = 'none';
+    }, 3000);
+  }
+
+  private checkTranscriptionReadiness() {
+    const apiKeyInput = document.getElementById('apiKeyInput') as HTMLInputElement;
+    const hasApiKey = apiKeyInput.value.trim().length > 0;
+    const hasSegments = this.state.audioSegments.length > 0;
+
+    (document.getElementById('transcribeAllBtn') as HTMLButtonElement).disabled = !(hasApiKey && hasSegments);
+    (document.getElementById('transcribeSelectedBtn') as HTMLButtonElement).disabled = !(hasApiKey && hasSegments);
+  }
+
+  private async transcribeAllSegments() {
+    if (this.state.audioSegments.length === 0) {
+      this.showError('Нет сегментов для транскрибирования');
+      return;
+    }
+
+    this.setStepStatus(3, 'active');
+
+    const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+    const languageSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
+    const includeTimestamps = (document.getElementById('includeTimestamps') as HTMLInputElement).checked;
+    const speakerDiarization = (document.getElementById('speakerDiarization') as HTMLInputElement).checked;
+
+    try {
+      // Показать прогресс
+      const progressDiv = document.getElementById('transcribeProgress')!;
+      progressDiv.style.display = 'block';
+
+      // Отключить кнопки
+      (document.getElementById('transcribeAllBtn') as HTMLButtonElement).disabled = true;
+      (document.getElementById('transcribeSelectedBtn') as HTMLButtonElement).disabled = true;
+
+      // Запуск транскрибирования
+      const result = await this.invoke('transcribe_segments', {
+        request: {
+          segments: this.state.audioSegments,
+          model: modelSelect.value,
+          language: languageSelect.value,
+          include_timestamps: includeTimestamps,
+          speaker_diarization: speakerDiarization,
+        },
+      }) as TranscribeSegmentsResponse;
+
+      this.onTranscriptionComplete(result);
+
+    } catch (error) {
+      console.error('Ошибка транскрибирования:', error);
+      this.setStepStatus(3, 'error');
+      this.showError('Ошибка транскрибирования: ' + error);
+      (document.getElementById('transcribeAllBtn') as HTMLButtonElement).disabled = false;
+      (document.getElementById('transcribeSelectedBtn') as HTMLButtonElement).disabled = false;
+    }
+  }
+
+  private async transcribeSelectedSegments() {
+    const checkboxes = document.querySelectorAll('.segment-checkbox:checked') as NodeListOf<HTMLInputElement>;
+    const selectedIndices = Array.from(checkboxes).map(cb => parseInt(cb.dataset.index!));
+    const selectedSegments = selectedIndices.map(i => this.state.audioSegments[i]);
+
+    if (selectedSegments.length === 0) {
+      this.showError('Выберите сегменты для транскрибирования');
+      return;
+    }
+
+    this.setStepStatus(3, 'active');
+
+    const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+    const languageSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
+    const includeTimestamps = (document.getElementById('includeTimestamps') as HTMLInputElement).checked;
+    const speakerDiarization = (document.getElementById('speakerDiarization') as HTMLInputElement).checked;
+
+    try {
+      // Показать прогресс
+      const progressDiv = document.getElementById('transcribeProgress')!;
+      progressDiv.style.display = 'block';
+
+      // Отключить кнопки
+      (document.getElementById('transcribeAllBtn') as HTMLButtonElement).disabled = true;
+      (document.getElementById('transcribeSelectedBtn') as HTMLButtonElement).disabled = true;
+
+      // Запуск транскрибирования выбранных сегментов
+      const result = await this.invoke('transcribe_segments', {
+        request: {
+          segments: selectedSegments,
+          model: modelSelect.value,
+          language: languageSelect.value,
+          include_timestamps: includeTimestamps,
+          speaker_diarization: speakerDiarization,
+        },
+      }) as TranscribeSegmentsResponse;
+
+      this.onTranscriptionComplete(result);
+
+    } catch (error) {
+      console.error('Ошибка транскрибирования:', error);
+      this.setStepStatus(3, 'error');
+      this.showError('Ошибка транскрибирования: ' + error);
+      (document.getElementById('transcribeAllBtn') as HTMLButtonElement).disabled = false;
+      (document.getElementById('transcribeSelectedBtn') as HTMLButtonElement).disabled = false;
+    }
+  }
+
+  private onTranscriptionComplete(result: TranscribeSegmentsResponse) {
+    console.log('Транскрибирование завершено:', result);
+
+    const entries = (result.transcriptions || []).map((item) =>
+      this.createTranscriptionEntry(item.path, {
+        text: item.text,
+        startTime: item.start_time,
+        segmentIndex: item.segment_index,
+        confidence: item.confidence,
+      })
+    );
+
+    this.state.transcriptionFiles = entries;
+
+    // Скрыть прогресс
+    const progressDiv = document.getElementById('transcribeProgress')!;
+    progressDiv.style.display = 'none';
+
+    // Показать результаты
+    const resultsDiv = document.getElementById('transcribeResults')!;
+    resultsDiv.style.display = 'block';
+
+    const transcriptionList = document.getElementById('transcriptionList')!;
+    this.populateTranscriptionList(transcriptionList);
+
+    // Завершить шаг 3 и включить шаг 4
+    this.setStepStatus(3, 'completed');
+    this.enableStep(4);
+    this.updateTranscriptionControls();
+    this.setDefaultOutputPath();
+
+    // Включить кнопки обратно
+    (document.getElementById('transcribeAllBtn') as HTMLButtonElement).disabled = false;
+    (document.getElementById('transcribeSelectedBtn') as HTMLButtonElement).disabled = false;
+  }
+
+  private populateTranscriptionList(container: HTMLElement) {
+    container.innerHTML = '';
+
+    const summaryDiv = document.createElement('div');
+    summaryDiv.className = 'transcription-summary';
+    summaryDiv.innerHTML = `
+      <p style="color: var(--text-primary); font-size: 16px;">
+        Создано транскрипций: <strong>${this.state.transcriptionFiles.length}</strong>
+      </p>
+    `;
+    container.appendChild(summaryDiv);
+
+    const availableTranscriptions = document.getElementById('availableTranscriptions');
+    const availableList = document.getElementById('availableTranscriptionsList');
+    if (availableTranscriptions && availableList) {
+      availableTranscriptions.style.display = this.state.transcriptionFiles.length > 0 ? 'block' : 'none';
+      this.populateAvailableTranscriptions(availableList);
+    }
+  }
+
+  private populateAvailableTranscriptions(container: HTMLElement) {
+    container.innerHTML = '';
+
+    this.state.transcriptionFiles.forEach((entry, index) => {
+      const fileDiv = document.createElement('div');
+      fileDiv.className = 'available-transcription-item';
+
+      const status = entry.text ? 'Готово к объединению' : 'Будет объединено как есть';
+
+      fileDiv.innerHTML = `
+        <input type="checkbox" class="transcription-checkbox" data-index="${index}" checked>
+        <div class="transcription-info">
+          <div class="transcription-name">${entry.name}</div>
+          <div class="transcription-status">${status}</div>
+        </div>
+      `;
+
+      container.appendChild(fileDiv);
+    });
+  }
+
+  // Раздел 4: Объединение и экспорт
+  private async previewMergedTranscription() {
+    const selectedEntries = this.getSelectedTranscriptionEntries();
+    if (selectedEntries.length === 0) {
+      this.showError('Выберите транскрипции для предпросмотра');
+      return;
+    }
+
+    try {
+      const { readTextFile } = await import('@tauri-apps/api/fs');
+
+      const transcriptionPayload = await Promise.all(
+        selectedEntries.map(async (entry): Promise<TranscriptionResult> => {
+          let text = entry.text;
+
+          if (!text) {
+            text = await readTextFile(entry.path);
+            entry.text = text;
+          }
+
+          return {
+            path: entry.path,
+            text,
+            segment_index: entry.segmentIndex ?? 0,
+            start_time: entry.startTime ?? 0,
+            confidence: entry.confidence ?? 1,
+          };
+        })
+      );
+
+      const result = await this.invoke('preview_merged_transcription', {
+        transcription_files: transcriptionPayload,
+        output_format: (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value,
+        timecode_format: (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement).value,
+        include_extended_info: (document.getElementById('includeExtendedInfo') as HTMLInputElement).checked,
+      }) as { preview: string };
+
+      // Показать предпросмотр в модальном окне или отдельном разделе
+      this.showPreviewModal(result.preview);
+
+    } catch (error) {
+      console.error('Ошибка предпросмотра:', error);
+      this.showError('Ошибка предпросмотра: ' + error);
+    }
+  }
+
+  private showPreviewModal(previewText: string) {
+    // Создать простое модальное окно для предпросмотра
+    const modal = document.createElement('div');
+    modal.className = 'preview-modal';
+    modal.innerHTML = `
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Предпросмотр объединенной транскрипции</h3>
+          <button class="modal-close">&times;</button>
+        </div>
+        <div class="modal-body">
+          <pre>${previewText}</pre>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" onclick="this.closest('.preview-modal').remove()">Закрыть</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    // Обработчик закрытия
+    modal.querySelector('.modal-close')!.addEventListener('click', () => {
+      modal.remove();
+    });
+  }
+
+  private getSelectedTranscriptionEntries(): TranscriptionFileEntry[] {
+    const checkboxes = document.querySelectorAll('.transcription-checkbox:checked') as NodeListOf<HTMLInputElement>;
+    return Array.from(checkboxes)
+      .map((cb) => {
+        const index = parseInt(cb.dataset.index || '', 10);
+        return Number.isNaN(index) ? undefined : this.state.transcriptionFiles[index];
+      })
+      .filter((entry): entry is TranscriptionFileEntry => Boolean(entry));
+  }
+
+  // Полный пайплайн
+  private async runFullPipeline() {
+    if (!this.state.selectedFile) {
+      this.showError('Сначала выберите файл');
+      return;
+    }
+
+    // Проверить API ключ
+    const apiKeyInput = document.getElementById('apiKeyInput') as HTMLInputElement;
+    if (!apiKeyInput.value.trim()) {
+      this.showError('Введите API ключ для транскрибирования');
+      return;
+    }
+
+    try {
+      // Отключить главную кнопку
+      (document.getElementById('runFullPipelineBtn') as HTMLButtonElement).disabled = true;
+
+      // Установить все шаги как активные
+      this.setStepStatus(1, 'completed');
+      this.setStepStatus(2, 'active');
+
+      // Параметры из всех разделов
+      const maxDuration = parseInt((document.getElementById('maxDuration') as HTMLInputElement).value);
+      const useSilenceDetection = (document.getElementById('silenceDetection') as HTMLInputElement).checked;
+      const model = (document.getElementById('transcribeModelSelect') as HTMLSelectElement).value;
+      const language = (document.getElementById('transcribeLanguageSelect') as HTMLSelectElement).value;
+      const includeTimestamps = (document.getElementById('includeTimestamps') as HTMLInputElement).checked;
+      const speakerDiarization = (document.getElementById('speakerDiarization') as HTMLInputElement).checked;
+      const outputFormat = (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value;
+      const timecodeFormat = (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement).value;
+      const includeExtendedInfo = (document.getElementById('includeExtendedInfo') as HTMLInputElement).checked;
+      const outputPathInput = document.getElementById('outputPath') as HTMLInputElement | null;
+      const fileNameInput = document.getElementById('outputFileName') as HTMLInputElement | null;
+
+      if (!outputPathInput || !fileNameInput) {
+        this.showError('Интерфейс экспорта настроен некорректно');
+        return;
+      }
+
+      let outputPath = outputPathInput.value.trim();
+      if (!outputPath) {
+        outputPath = this.state.lastOutputPath || (this.state.selectedFile ? this.getParentFolder(this.state.selectedFile) : '');
+        if (!outputPath) {
+          this.showError('Выберите папку для сохранения результата');
+          (document.getElementById('runFullPipelineBtn') as HTMLButtonElement).disabled = false;
+          return;
+        }
+        outputPathInput.value = outputPath;
+        this.state.lastOutputPath = outputPath;
+      }
+
+      const fileName = fileNameInput.value.trim() || 'merged_transcription';
+
+      // Запустить полный пайплайн через существующий PipelineControl или новую команду
+      const result = await this.invoke('run_full_transcription_pipeline', {
+        request: {
+          file_path: this.state.selectedFile,
+          max_duration: maxDuration * 60,
+          use_silence_detection: useSilenceDetection,
+          model,
+          language,
+          include_timestamps: includeTimestamps,
+          speaker_diarization: speakerDiarization,
+          output_format: outputFormat,
+          timecode_format: timecodeFormat,
+          include_extended_info: includeExtendedInfo,
+          output_path: outputPath,
+          file_name: fileName,
+        },
+      }) as FullPipelineResponse;
+
+      // Обработать результат полного пайплайна
+      this.onFullPipelineComplete(result);
+
+    } catch (error) {
+      console.error('Ошибка полного пайплайна:', error);
+      this.showError('Ошибка полного пайплайна: ' + error);
+      (document.getElementById('runFullPipelineBtn') as HTMLButtonElement).disabled = false;
+    }
+  }
+
+  private onFullPipelineComplete(result: FullPipelineResponse) {
+    console.log('Полный пайплайн завершен:', result);
+
+    // Обновить состояние
+    this.state.audioSegments = result.segments || [];
+    this.state.transcriptionFiles = (result.transcriptions || []).map((item) =>
+      this.createTranscriptionEntry(item.path, {
+        text: item.text,
+        startTime: item.start_time,
+        segmentIndex: item.segment_index,
+        confidence: item.confidence,
+      })
+    );
+    this.state.workingDirectory = this.extractWorkingDirectory(result);
+
+    // Завершить все шаги
+    this.setStepStatus(2, 'completed');
+    this.setStepStatus(3, 'completed');
+    this.setStepStatus(4, 'completed');
+
+    // Обновить интерфейс
+    this.populateSegmentsList(document.getElementById('segmentsList')!);
+    this.populateTranscriptionList(document.getElementById('transcriptionList')!);
+
+    // Показать все результаты
+    document.getElementById('splittingResults')!.style.display = 'block';
+    document.getElementById('transcribeResults')!.style.display = 'block';
+    document.getElementById('mergeResults')!.style.display = 'block';
+
+    // Включить главную кнопку обратно
+    (document.getElementById('runFullPipelineBtn') as HTMLButtonElement).disabled = false;
+    this.updateTranscriptionControls();
+  }
+
+  // Вспомогательные методы для пошагового интерфейса
+  private setStepStatus(stepNumber: number, status: 'pending' | 'active' | 'completed' | 'error') {
+    this.state.stepStatuses[stepNumber] = status;
+
+    const stepElement = document.querySelector(`[data-step="${stepNumber}"]`)!;
+    console.log(`Setting step ${stepNumber} to ${status}`);
+
+    stepElement.classList.remove('step-pending', 'step-active', 'step-completed', 'step-error');
+    stepElement.classList.add(`step-${status}`);
+    console.log(`Step ${stepNumber} classes:`, stepElement.className);
+
+    this.updateStepIcon(stepNumber, status);
+  }
+
+  private updateStepIcon(stepNumber: number, status: string) {
+    const statusContainer = document.getElementById(`step${stepNumber}Status`);
+    if (!statusContainer) {
+      console.warn(`Контейнер статуса для шага ${stepNumber} не найден`);
+      return;
+    }
+
+    const statusIndicator = statusContainer.querySelector<HTMLElement>('.status-indicator');
+    if (statusIndicator) {
+      statusIndicator.classList.remove(
+        'status-pending',
+        'status-active',
+        'status-completed',
+        'status-error',
+        'status-loading',
+      );
+
+      switch (status) {
+        case 'pending':
+          statusIndicator.classList.add('status-pending');
+          break;
+        case 'active':
+          statusIndicator.classList.add('status-active', 'status-loading');
+          break;
+        case 'completed':
+          statusIndicator.classList.add('status-completed');
+          break;
+        case 'error':
+          statusIndicator.classList.add('status-error');
+          break;
+      }
+
+      statusIndicator.setAttribute('data-status', status);
+    }
+
+    const statusIcon = statusContainer.querySelector<SVGSVGElement>('svg.icon');
+    if (!statusIcon) {
+      // В новом дизайне индикатор состоит из "лепестков" и не использует SVG иконку.
+      return;
+    }
+
+    statusIcon.classList.remove('icon-pending', 'icon-active', 'icon-completed', 'icon-error');
+    let iconPath = '';
+    switch (status) {
+      case 'pending':
+        iconPath = '<circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path>';
+        statusIcon.style.animation = 'none';
+        break;
+      case 'active':
+        iconPath = '<circle cx="12" cy="12" r="10"></circle><path d="M12 2v4m6.364.636l-2.828 2.828M22 12h-4m-1.636 6.364l-2.828-2.828M12 22v-4m-6.364-1.636l2.828-2.828M2 12h4m1.636-6.364l2.828 2.828"></path>';
+        statusIcon.style.animation = 'spin 1s linear infinite';
+        break;
+      case 'completed':
+        statusIcon.style.animation = 'none';
+        iconPath = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>';
+        break;
+      case 'error':
+        statusIcon.style.animation = 'none';
+        iconPath = '<circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line>';
+        break;
+    }
+
+    statusIcon.classList.add(`icon-${status}`);
+    statusIcon.innerHTML = iconPath;
+  }
+
+  private enableStep(stepNumber: number) {
+    const stepElement = document.querySelector(`[data-step="${stepNumber}"]`)!;
+    stepElement.classList.remove('step-disabled');
+
+    // Включить соответствующие кнопки
+    if (stepNumber === 2) {
+      (document.getElementById('startSplittingBtn') as HTMLButtonElement).disabled = false;
+    } else if (stepNumber === 3) {
+      this.checkTranscriptionReadiness();
+    } else if (stepNumber === 4) {
+      this.updateTranscriptionControls();
+    }
+  }
+
+  private showError(message: string) {
+    // Показать уведомление об ошибке
+    alert(`Ошибка: ${message}`);
+    console.error('Pipeline Error:', message);
   }
 
 }

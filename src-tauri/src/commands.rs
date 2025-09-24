@@ -11,6 +11,7 @@ use crate::pipeline::{
     PipelineConfig, PipelineEvent, PipelineState, PipelineStateManager, TranscriptionPipeline,
 };
 use crate::security::SecureStorage;
+use tokio::fs;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FileInfo {
@@ -34,7 +35,7 @@ pub struct ProcessingResult {
     pub segments: Vec<SegmentInfo>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SegmentInfo {
     pub path: String,
     pub duration: String,
@@ -659,4 +660,351 @@ fn format_file_size(bytes: u64) -> String {
     }
 
     format!("{:.1} {}", size, UNITS[unit_index])
+}
+
+// ========== NEW STEPWISE PIPELINE COMMANDS ==========
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TranscribeSegmentsRequest {
+    pub segments: Vec<SegmentInfo>,
+    pub model: String,
+    pub language: String,
+    pub include_timestamps: bool,
+    pub speaker_diarization: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TranscribeSegmentsResponse {
+    pub success: bool,
+    pub transcriptions: Vec<TranscriptionResult>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscriptionResult {
+    pub path: String,
+    pub text: String,
+    pub segment_index: usize,
+    pub start_time: f64,
+    pub confidence: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PreviewMergedRequest {
+    pub transcription_files: Vec<TranscriptionResult>,
+    pub output_format: String,
+    pub timecode_format: String,
+    pub include_extended_info: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PreviewMergedResponse {
+    pub success: bool,
+    pub preview: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FullPipelineRequest {
+    pub file_path: String,
+    pub max_duration: u64,
+    pub use_silence_detection: bool,
+    pub model: String,
+    pub language: String,
+    pub include_timestamps: bool,
+    pub speaker_diarization: bool,
+    pub output_format: String,
+    pub timecode_format: String,
+    pub include_extended_info: bool,
+    pub output_path: String,
+    pub file_name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FullPipelineResponse {
+    pub success: bool,
+    pub segments: Vec<SegmentInfo>,
+    pub transcriptions: Vec<TranscriptionResult>,
+    pub final_output: String,
+    pub message: String,
+}
+
+#[tauri::command]
+pub async fn transcribe_segments(
+    window: Window,
+    request: TranscribeSegmentsRequest,
+) -> Result<TranscribeSegmentsResponse, String> {
+    use crate::gemini::{GeminiClient, GeminiModel};
+    use crate::gemini::models::{Language, PunctuationMode, OutputFormat};
+    use crate::gemini::transcription::{TranscriptionEngine, TranscriptionOptions};
+
+    println!("Starting transcription for {} segments", request.segments.len());
+
+    // Get API key
+    let secure_storage = SecureStorage::new();
+    let api_key = secure_storage
+        .retrieve_api_key()
+        .await
+        .map_err(|e| format!("Failed to get API key: {}", e))?;
+
+    // Parse model
+    let model = match request.model.as_str() {
+        "gemini-2.5-flash" => GeminiModel::Flash25,
+        "gemini-2.0-flash" => GeminiModel::Flash20,
+        "gemini-2.0-flash-8b" => GeminiModel::Flash20_8B,
+        other if other.starts_with("models/") => GeminiModel::Custom(other.to_string()),
+        _ => GeminiModel::Flash25,
+    };
+
+    // Parse language
+    let language = match request.language.as_str() {
+        "auto" => Language::Auto,
+        "ru" => Language::Russian,
+        "en" => Language::English,
+        custom => Language::Custom(custom.to_string()),
+    };
+
+    // Create Gemini client
+    let client = GeminiClient::new(api_key, model)
+        .await
+        .map_err(|e| format!("Failed to create Gemini client: {}", e))?;
+
+    // Create transcription engine
+    let options = TranscriptionOptions {
+        language,
+        include_timestamps: request.include_timestamps,
+        speaker_diarization: request.speaker_diarization,
+        punctuation_mode: PunctuationMode::Auto,
+        output_format: OutputFormat::PlainText,
+        temperature: 0.0,
+        context_window: 30,
+    };
+
+    let mut engine = TranscriptionEngine::new(client, options);
+    let mut transcriptions = Vec::new();
+
+    // Process each segment
+    for (index, segment) in request.segments.iter().enumerate() {
+        // Emit progress
+        let _ = window.emit(
+            "processing-progress",
+            ProcessingProgress {
+                progress: (index as f32 / request.segments.len() as f32) * 100.0,
+                message: format!("Транскрибирование сегмента {} из {}", index + 1, request.segments.len()),
+            },
+        );
+
+        // Create audio chunk for processing
+        let audio_chunk = crate::gemini::transcription::AudioChunk {
+            path: PathBuf::from(&segment.path),
+            index,
+            start_time: segment.start_time,
+            end_time: segment.start_time + 30.0,
+            duration: 30.0, // Default duration
+        };
+
+        match engine.process_chunk(&audio_chunk, |_progress| {}).await {
+            Ok(result) => {
+                let mut transcript_path = PathBuf::from(&segment.path);
+                transcript_path.set_extension("txt");
+
+                if let Some(parent) = transcript_path.parent() {
+                    fs::create_dir_all(parent)
+                        .await
+                        .map_err(|e| format!("Failed to prepare transcription folder: {}", e))?;
+                }
+
+                fs::write(&transcript_path, result.text.as_bytes())
+                    .await
+                    .map_err(|e| format!("Failed to write transcription: {}", e))?;
+
+                transcriptions.push(TranscriptionResult {
+                    path: transcript_path.to_string_lossy().to_string(),
+                    text: result.text,
+                    segment_index: index,
+                    start_time: segment.start_time,
+                    confidence: result.confidence,
+                });
+            }
+            Err(e) => {
+                println!("Failed to transcribe segment {}: {}", index, e);
+                // Continue with other segments
+            }
+        }
+    }
+
+    // Emit completion
+    let _ = window.emit(
+        "processing-progress",
+        ProcessingProgress {
+            progress: 100.0,
+            message: "Транскрибирование завершено".to_string(),
+        },
+    );
+
+    let transcriptions_count = transcriptions.len();
+    Ok(TranscribeSegmentsResponse {
+        success: true,
+        transcriptions,
+        message: format!("Successfully transcribed {} segments", transcriptions_count),
+    })
+}
+
+#[tauri::command]
+pub async fn preview_merged_transcription(
+    request: PreviewMergedRequest,
+) -> Result<PreviewMergedResponse, String> {
+    // Create a preview of what the merged transcription would look like
+    let mut preview_lines = Vec::new();
+
+    // Sort transcriptions by start time
+    let mut sorted_transcriptions = request.transcription_files.clone();
+    sorted_transcriptions.sort_by(|a, b| a.start_time.partial_cmp(&b.start_time).unwrap_or(std::cmp::Ordering::Equal));
+
+    for transcription in sorted_transcriptions {
+        // Format based on requested options
+        let formatted_time = match request.timecode_format.as_str() {
+            "hms" => {
+                let hours = (transcription.start_time as u64) / 3600;
+                let minutes = ((transcription.start_time as u64) % 3600) / 60;
+                let seconds = (transcription.start_time as u64) % 60;
+                format!("{:02}:{:02}:{:02}", hours, minutes, seconds)
+            }
+            "seconds" => {
+                format!("{}", transcription.start_time as u64)
+            }
+            _ => {
+                let minutes = ((transcription.start_time as u64) % 3600) / 60;
+                let seconds = (transcription.start_time as u64) % 60;
+                format!("{:02}:{:02}", minutes, seconds)
+            }
+        };
+
+        let line = if request.include_extended_info {
+            format!("[{}] [segment_{}] {}", formatted_time, transcription.segment_index, transcription.text)
+        } else {
+            format!("[{}] {}", formatted_time, transcription.text)
+        };
+
+        preview_lines.push(line);
+    }
+
+    let preview = preview_lines.join("\n");
+
+    // Limit preview to first 2000 characters for UI
+    let truncated_preview = if preview.len() > 2000 {
+        format!("{}...\n\n[Предпросмотр ограничен первыми 2000 символами]", &preview[..2000])
+    } else {
+        preview
+    };
+
+    Ok(PreviewMergedResponse {
+        success: true,
+        preview: truncated_preview,
+        message: format!("Preview generated for {} transcriptions", request.transcription_files.len()),
+    })
+}
+
+#[tauri::command]
+pub async fn run_full_transcription_pipeline(
+    window: Window,
+    request: FullPipelineRequest,
+) -> Result<FullPipelineResponse, String> {
+    println!("Starting full transcription pipeline for: {}", request.file_path);
+
+    // Emit step 1: File analysis
+    let _ = window.emit(
+        "processing-progress",
+        ProcessingProgress {
+            progress: 5.0,
+            message: "Анализ файла...".to_string(),
+        },
+    );
+
+    // Step 1: Split audio
+    let _ = window.emit(
+        "processing-progress",
+        ProcessingProgress {
+            progress: 10.0,
+            message: "Разделение аудио на сегменты...".to_string(),
+        },
+    );
+
+    let _processing_options = ProcessingOptions {
+        max_duration_seconds: request.max_duration as u32,
+        use_silence_detection: request.use_silence_detection,
+        output_format: "mp3".to_string(),
+    };
+
+    let audio_result = start_audio_processing(window.clone(), request.file_path.clone(), request.max_duration as u32, request.use_silence_detection).await?;
+
+    // Step 2: Transcribe all segments
+    let _ = window.emit(
+        "processing-progress",
+        ProcessingProgress {
+            progress: 50.0,
+            message: "Транскрибирование сегментов...".to_string(),
+        },
+    );
+
+    let transcribe_request = TranscribeSegmentsRequest {
+        segments: audio_result.segments.clone(),
+        model: request.model,
+        language: request.language,
+        include_timestamps: request.include_timestamps,
+        speaker_diarization: request.speaker_diarization,
+    };
+
+    let transcription_result = transcribe_segments(window.clone(), transcribe_request).await?;
+
+    // Step 3: Merge and export
+    let _ = window.emit(
+        "processing-progress",
+        ProcessingProgress {
+            progress: 90.0,
+            message: "Объединение и экспорт...".to_string(),
+        },
+    );
+
+    let file_paths: Vec<String> = transcription_result
+        .transcriptions
+        .iter()
+        .map(|t| t.path.clone())
+        .collect();
+
+    // Merge transcriptions
+    let _merge_result = merge_transcriptions(file_paths, request.output_format.clone()).await?;
+
+    // Export to final location
+    let export_result = export_merged_transcription(
+        request.output_path,
+        request.file_name,
+        request.output_format,
+        request.timecode_format,
+        None, // custom_timecode_format
+        request.include_extended_info,
+    ).await?;
+
+    let final_output = export_result
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+
+    // Step 4: Complete
+    let _ = window.emit(
+        "processing-progress",
+        ProcessingProgress {
+            progress: 100.0,
+            message: "Полный пайплайн завершен!".to_string(),
+        },
+    );
+
+    Ok(FullPipelineResponse {
+        success: true,
+        segments: audio_result.segments,
+        transcriptions: transcription_result.transcriptions,
+        final_output,
+        message: "Full pipeline completed successfully".to_string(),
+    })
 }

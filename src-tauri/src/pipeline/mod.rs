@@ -3,7 +3,6 @@ pub mod stages;
 pub mod state;
 pub mod checkpoint;
 
-pub use orchestrator::{PipelineConfig, PipelineStages, TranscriptionPipeline};
-pub use stages::{PipelineEvent, TranscriptionFile};
+pub use orchestrator::{PipelineConfig, TranscriptionPipeline};
+pub use stages::PipelineEvent;
 pub use state::{PipelineState, PipelineStateManager};
-pub use checkpoint::{CheckpointManager, PipelineCheckpoint, PipelineStage};

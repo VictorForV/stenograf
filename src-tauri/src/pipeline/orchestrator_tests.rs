@@ -8,7 +8,7 @@ mod tests {
     fn test_pipeline_config_default() {
         let config = PipelineConfig::default();
 
-        assert_eq!(config.model, "gemini-1.5-flash");
+        assert_eq!(config.model, "gemini-2.5-flash");
         assert_eq!(config.output_format, "txt");
         assert_eq!(config.max_chunk_duration, 1800); // 30 minutes
         assert!(config.stages.split);
@@ -25,22 +25,22 @@ mod tests {
     #[test]
     fn test_resolve_model() {
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-1.5-flash"),
-            GeminiModel::Flash8B
+            TranscriptionPipeline::resolve_model("gemini-2.5-flash"),
+            GeminiModel::Flash25
         ));
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-1.5-pro"),
+            TranscriptionPipeline::resolve_model("gemini-2.0-flash"),
             GeminiModel::Flash20
         ));
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-1.5-pro-latest"),
-            GeminiModel::Pro15
+            TranscriptionPipeline::resolve_model("gemini-2.0-flash-8b"),
+            GeminiModel::Flash20_8B
         ));
 
         // Test backward compatibility
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-2.0-flash-8b"),
-            GeminiModel::Flash8B
+            TranscriptionPipeline::resolve_model("gemini-1.5-flash"),
+            GeminiModel::Flash25
         ));
     }
 

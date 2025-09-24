@@ -1,5 +1,4 @@
 use anyhow::{anyhow, Result};
-use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
 pub struct GeminiAuth {
@@ -58,7 +57,7 @@ impl GeminiAuth {
         };
 
         let url = format!(
-            "{}/models/gemini-2.0-flash-8b:generateContent?key={}",
+            "{}/models/gemini-2.5-flash:generateContent?key={}",
             base_url, self.api_key
         );
 

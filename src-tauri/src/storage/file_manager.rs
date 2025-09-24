@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::fs;
@@ -41,18 +41,17 @@ impl StorageManager {
     }
 
     pub async fn create_work_directory(&self, input_file: &Path) -> Result<PathBuf> {
-        self.ensure_base_directory().await?;
-
-        // Create a unique directory name based on input file and timestamp
+        // Create work directory next to the input file instead of in cache
         let file_name = input_file
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("unknown");
 
-        let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
-        let dir_name = format!("{}_{}", file_name, timestamp);
+        // Create directory next to the source file
+        let parent_dir = input_file.parent().unwrap_or(Path::new("."));
+        let dir_name = format!("{}_transcription", file_name);
+        let work_dir = parent_dir.join(dir_name);
 
-        let work_dir = self.base_directory.join(dir_name);
         fs::create_dir_all(&work_dir).await?;
 
         // Create subdirectories

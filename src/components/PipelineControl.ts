@@ -54,7 +54,7 @@ export class PipelineControl {
   private readonly invoke: InvokeFn;
   private readonly listen: ListenFn;
   private readonly resolveFile: FileResolver;
-  private readonly modelSelector: ModelSelector;
+  private readonly modelSelector: ModelSelector | null;
   private readonly apiKeyManager: ApiKeyManager;
 
   private readonly startButton: HTMLButtonElement;
@@ -69,7 +69,7 @@ export class PipelineControl {
     invoke: InvokeFn,
     listen: ListenFn,
     resolveFile: FileResolver,
-    modelSelector: ModelSelector,
+    modelSelector: ModelSelector | null,
     apiKeyManager: ApiKeyManager,
   ) {
     const startBtn = document.getElementById('pipelineStartBtn');
@@ -247,7 +247,7 @@ export class PipelineControl {
       saveIntermediate: true,
       maxChunkDuration: Math.max(60, maxDurationMinutes * 60),
       outputFormat: 'txt',
-      model: this.modelSelector.getSelectedModel(),
+      model: this.modelSelector?.getSelectedModel() || 'gemini-2.5-flash',
       apiKey: null,
       useSilenceDetection: (document.getElementById('pipelineSilenceDetection') as HTMLInputElement)?.checked ?? true,
       language: languageValue || null,

@@ -3,7 +3,6 @@ pub mod client;
 pub mod models;
 pub mod transcription;
 
-pub use auth::GeminiAuth;
-pub use client::{GeminiClient, TranscriptionRequest, TranscriptionResponse};
-pub use models::{GeminiModel, ModelInfo, ModelLimits};
+pub use client::GeminiClient;
+pub use models::GeminiModel;
 pub use transcription::{ChunkTranscription, TranscriptionEngine, TranscriptionOptions};
