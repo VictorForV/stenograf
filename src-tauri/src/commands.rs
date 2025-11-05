@@ -905,6 +905,213 @@ pub async fn preview_merged_transcription(
     })
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RestoreStateResponse {
+    pub success: bool,
+    pub segments: Vec<SegmentInfo>,
+    pub transcriptions: Vec<TranscriptionResult>,
+    pub working_directory: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PipelineSettingsData {
+    pub stages: PipelineStagesSettings,
+    pub max_chunk_duration: u64,
+    pub use_silence_detection: bool,
+    pub model: String,
+    pub language: String,
+    pub include_timestamps: bool,
+    pub speaker_diarization: bool,
+    pub temperature: f32,
+    pub context_window: usize,
+    pub output_format: String,
+    pub timecode_format: String,
+    pub include_extended_info: bool,
+    pub use_cache: bool,
+    pub auto_cleanup: bool,
+    pub save_intermediate: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PipelineStagesSettings {
+    pub split: bool,
+    pub transcribe: bool,
+    pub merge: bool,
+}
+
+impl Default for PipelineSettingsData {
+    fn default() -> Self {
+        Self {
+            stages: PipelineStagesSettings {
+                split: true,
+                transcribe: true,
+                merge: true,
+            },
+            max_chunk_duration: 1800,
+            use_silence_detection: true,
+            model: "gemini-2.5-flash".to_string(),
+            language: "auto".to_string(),
+            include_timestamps: true,
+            speaker_diarization: false,
+            temperature: 0.0,
+            context_window: 500,
+            output_format: "txt".to_string(),
+            timecode_format: "mm_ss".to_string(),
+            include_extended_info: false,
+            use_cache: true,
+            auto_cleanup: false,
+            save_intermediate: true,
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn get_pipeline_settings() -> Result<PipelineSettingsData, String> {
+    Ok(PipelineSettingsData::default())
+}
+
+#[tauri::command]
+pub fn settings_to_pipeline_config(settings: PipelineSettingsData, api_key: Option<String>) -> PipelineConfig {
+    use crate::pipeline::PipelineConfig;
+    use crate::pipeline::orchestrator::PipelineStages;
+
+    PipelineConfig {
+        stages: PipelineStages {
+            split: settings.stages.split,
+            transcribe: settings.stages.transcribe,
+            merge: settings.stages.merge,
+        },
+        auto_cleanup: settings.auto_cleanup,
+        save_intermediate: settings.save_intermediate,
+        max_chunk_duration: settings.max_chunk_duration,
+        output_format: settings.output_format,
+        model: settings.model,
+        api_key,
+        use_silence_detection: settings.use_silence_detection,
+        language: Some(settings.language),
+        include_timestamps: settings.include_timestamps,
+        speaker_diarization: settings.speaker_diarization,
+        temperature: settings.temperature,
+        context_window: settings.context_window,
+        use_cache: settings.use_cache,
+    }
+}
+
+#[tauri::command]
+pub async fn restore_pipeline_state(
+    file_path: String,
+) -> Result<RestoreStateResponse, String> {
+    use crate::storage::StorageManager;
+
+    println!("Attempting to restore state for: {}", file_path);
+
+    let input_path = PathBuf::from(&file_path);
+    if !input_path.exists() {
+        return Err("Input file not found".to_string());
+    }
+
+    let storage = StorageManager::new();
+
+    let file_name = input_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
+
+    let parent_dir = input_path.parent().unwrap_or(Path::new("."));
+    let work_dir = parent_dir.join(format!("{}_transcription", file_name));
+
+    if !work_dir.exists() {
+        return Ok(RestoreStateResponse {
+            success: false,
+            segments: Vec::new(),
+            transcriptions: Vec::new(),
+            working_directory: String::new(),
+            message: "No existing working directory found".to_string(),
+        });
+    }
+
+    let chunks_dir = storage.get_chunks_directory(&work_dir).await;
+    let transcriptions_dir = storage.get_transcriptions_directory(&work_dir).await;
+
+    let mut segments = Vec::new();
+    let mut transcriptions = Vec::new();
+
+    let chunks_metadata = chunks_dir.join("chunks.json");
+    if chunks_metadata.exists() {
+        match fs::read_to_string(&chunks_metadata).await {
+            Ok(content) => {
+                #[derive(Deserialize)]
+                struct StoredChunk {
+                    path: PathBuf,
+                    start_time: f64,
+                    duration: f64,
+                    index: usize,
+                }
+
+                if let Ok(stored_chunks) = serde_json::from_str::<Vec<StoredChunk>>(&content) {
+                    for chunk in stored_chunks {
+                        segments.push(SegmentInfo {
+                            path: chunk.path.to_string_lossy().to_string(),
+                            duration: format!("{:.1}s", chunk.duration),
+                            start_time: chunk.start_time,
+                            chunk_number: chunk.index,
+                        });
+                    }
+                }
+            }
+            Err(e) => println!("Failed to read chunks metadata: {}", e),
+        }
+    }
+
+    let transcriptions_metadata = transcriptions_dir.join("transcriptions.json");
+    if transcriptions_metadata.exists() {
+        match fs::read_to_string(&transcriptions_metadata).await {
+            Ok(content) => {
+                #[derive(Deserialize)]
+                struct StoredTranscription {
+                    path: PathBuf,
+                    start_time: f64,
+                    chunk_index: usize,
+                }
+
+                if let Ok(stored_trans) = serde_json::from_str::<Vec<StoredTranscription>>(&content) {
+                    for trans in stored_trans {
+                        let text = fs::read_to_string(&trans.path)
+                            .await
+                            .unwrap_or_else(|_| String::new());
+
+                        transcriptions.push(TranscriptionResult {
+                            path: trans.path.to_string_lossy().to_string(),
+                            text,
+                            segment_index: trans.chunk_index,
+                            start_time: trans.start_time,
+                            confidence: 1.0,
+                        });
+                    }
+                }
+            }
+            Err(e) => println!("Failed to read transcriptions metadata: {}", e),
+        }
+    }
+
+    let has_state = !segments.is_empty() || !transcriptions.is_empty();
+    let segments_count = segments.len();
+    let transcriptions_count = transcriptions.len();
+
+    Ok(RestoreStateResponse {
+        success: has_state,
+        segments,
+        transcriptions,
+        working_directory: work_dir.to_string_lossy().to_string(),
+        message: if has_state {
+            format!("Restored {} segments and {} transcriptions", segments_count, transcriptions_count)
+        } else {
+            "No previous state found".to_string()
+        },
+    })
+}
+
 #[tauri::command]
 pub async fn run_full_transcription_pipeline(
     window: Window,

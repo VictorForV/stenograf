@@ -6,6 +6,7 @@ export interface ModelOption {
 
 export class ModelSelector {
   private readonly select: HTMLSelectElement;
+  private changeCallbacks: Set<(model: string) => void> = new Set();
   private readonly options: ModelOption[] = [
     {
       id: 'gemini-2.5-flash',
@@ -32,6 +33,20 @@ export class ModelSelector {
 
     this.select = element as HTMLSelectElement;
     this.populate();
+    this.bindChangeEvent();
+  }
+
+  private bindChangeEvent() {
+    this.select.addEventListener('change', () => {
+      const model = this.select.value;
+      this.changeCallbacks.forEach((callback) => {
+        try {
+          callback(model);
+        } catch (error) {
+          console.error('Error in model change callback:', error);
+        }
+      });
+    });
   }
 
   private populate() {
@@ -52,9 +67,20 @@ export class ModelSelector {
     return this.select.value;
   }
 
-  public setSelectedModel(modelId: string) {
+  public setModel(modelId: string) {
     if (this.options.some((option) => option.id === modelId)) {
       this.select.value = modelId;
     }
+  }
+
+  public setSelectedModel(modelId: string) {
+    this.setModel(modelId);
+  }
+
+  public onModelChange(callback: (model: string) => void): () => void {
+    this.changeCallbacks.add(callback);
+    return () => {
+      this.changeCallbacks.delete(callback);
+    };
   }
 }

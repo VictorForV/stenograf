@@ -31,7 +31,10 @@ fn main() {
             open_folder,
             transcribe_segments,
             preview_merged_transcription,
-            run_full_transcription_pipeline
+            run_full_transcription_pipeline,
+            restore_pipeline_state,
+            get_pipeline_settings,
+            settings_to_pipeline_config
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

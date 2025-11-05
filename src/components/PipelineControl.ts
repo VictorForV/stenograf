@@ -1,5 +1,6 @@
 import { ApiKeyManager } from './ApiKeyManager';
 import { ModelSelector } from './ModelSelector';
+import { PersistService } from '../services/PersistService';
 
 type InvokeFn = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 type ListenFn = (
@@ -56,6 +57,7 @@ export class PipelineControl {
   private readonly resolveFile: FileResolver;
   private readonly modelSelector: ModelSelector | null;
   private readonly apiKeyManager: ApiKeyManager;
+  private readonly persistService: PersistService;
 
   private readonly startButton: HTMLButtonElement;
   private readonly statusText: HTMLElement;
@@ -71,6 +73,7 @@ export class PipelineControl {
     resolveFile: FileResolver,
     modelSelector: ModelSelector | null,
     apiKeyManager: ApiKeyManager,
+    persistService: PersistService,
   ) {
     const startBtn = document.getElementById('pipelineStartBtn');
     const statusText = document.getElementById('pipelineStatusText');
@@ -105,9 +108,13 @@ export class PipelineControl {
     this.stageStatus = stageStatus;
     this.languageSelect = languageSelect as HTMLSelectElement;
     this.languageInput = languageInput as HTMLInputElement;
+    this.persistService = persistService;
   }
 
   public async initialize() {
+    await this.persistService.initialize();
+    await this.loadSettingsToUI();
+    this.bindSettingsWatchers();
     this.bindLanguageChange();
     this.startButton.addEventListener('click', () => {
       this.startPipeline().catch((error) => {
@@ -119,6 +126,102 @@ export class PipelineControl {
     await this.apiKeyManager.initialize();
     await this.listenForEvents();
     await this.restorePipelineStatus();
+  }
+
+  private async loadSettingsToUI() {
+    const settings = await this.persistService.getSettings();
+
+    const maxDurationInput = document.getElementById('pipelineMaxDuration') as HTMLInputElement;
+    if (maxDurationInput) {
+      maxDurationInput.value = settings.maxChunkDuration.toString();
+    }
+
+    const silenceDetectionCheckbox = document.getElementById('pipelineSilenceDetection') as HTMLInputElement;
+    if (silenceDetectionCheckbox) {
+      silenceDetectionCheckbox.checked = settings.useSilenceDetection;
+    }
+
+    if (this.modelSelector) {
+      this.modelSelector.setModel(settings.model);
+    }
+
+    this.languageSelect.value = settings.language;
+    if (settings.language === 'custom') {
+      this.languageInput.style.display = 'block';
+      this.languageInput.value = settings.language;
+    }
+
+    const timestampsCheckbox = document.getElementById('pipelineTimestamps') as HTMLInputElement;
+    if (timestampsCheckbox) {
+      timestampsCheckbox.checked = settings.includeTimestamps;
+    }
+
+    const diarizationCheckbox = document.getElementById('pipelineDiarization') as HTMLInputElement;
+    if (diarizationCheckbox) {
+      diarizationCheckbox.checked = settings.speakerDiarization;
+    }
+
+    const outputFormatSelect = document.getElementById('pipelineOutputFormat') as HTMLSelectElement;
+    if (outputFormatSelect) {
+      outputFormatSelect.value = settings.outputFormat;
+    }
+  }
+
+  private bindSettingsWatchers() {
+    const maxDurationInput = document.getElementById('pipelineMaxDuration') as HTMLInputElement;
+    if (maxDurationInput) {
+      maxDurationInput.addEventListener('input', () => {
+        const value = parseInt(maxDurationInput.value) || 30;
+        this.persistService.updateSetting('maxChunkDuration', value, 500);
+      });
+    }
+
+    const silenceDetectionCheckbox = document.getElementById('pipelineSilenceDetection') as HTMLInputElement;
+    if (silenceDetectionCheckbox) {
+      silenceDetectionCheckbox.addEventListener('change', () => {
+        this.persistService.updateSetting('useSilenceDetection', silenceDetectionCheckbox.checked);
+      });
+    }
+
+    if (this.modelSelector) {
+      this.modelSelector.onModelChange((model) => {
+        this.persistService.updateSetting('model', model);
+      });
+    }
+
+    this.languageSelect.addEventListener('change', () => {
+      const value = this.languageSelect.value === 'custom'
+        ? this.languageInput.value || 'auto'
+        : this.languageSelect.value;
+      this.persistService.updateSetting('language', value);
+    });
+
+    this.languageInput.addEventListener('input', () => {
+      if (this.languageSelect.value === 'custom') {
+        this.persistService.updateSetting('language', this.languageInput.value || 'auto', 500);
+      }
+    });
+
+    const timestampsCheckbox = document.getElementById('pipelineTimestamps') as HTMLInputElement;
+    if (timestampsCheckbox) {
+      timestampsCheckbox.addEventListener('change', () => {
+        this.persistService.updateSetting('includeTimestamps', timestampsCheckbox.checked);
+      });
+    }
+
+    const diarizationCheckbox = document.getElementById('pipelineDiarization') as HTMLInputElement;
+    if (diarizationCheckbox) {
+      diarizationCheckbox.addEventListener('change', () => {
+        this.persistService.updateSetting('speakerDiarization', diarizationCheckbox.checked);
+      });
+    }
+
+    const outputFormatSelect = document.getElementById('pipelineOutputFormat') as HTMLSelectElement;
+    if (outputFormatSelect) {
+      outputFormatSelect.addEventListener('change', () => {
+        this.persistService.updateSetting('outputFormat', outputFormatSelect.value);
+      });
+    }
   }
 
   private bindLanguageChange() {
@@ -216,7 +319,7 @@ export class PipelineControl {
       return;
     }
 
-    const config = this.collectConfig();
+    const config = await this.collectConfig();
 
     this.startButton.disabled = true;
     this.progressSection.style.display = 'flex';
@@ -231,31 +334,32 @@ export class PipelineControl {
     });
   }
 
-  private collectConfig(): PipelineConfigDto {
+  private async collectConfig(): Promise<PipelineConfigDto> {
+    const settings = await this.persistService.getSettings();
+
     const stages = {
-      split: (document.getElementById('pipelineStageSplit') as HTMLInputElement)?.checked ?? true,
-      transcribe: (document.getElementById('pipelineStageTranscribe') as HTMLInputElement)?.checked ?? true,
-      merge: (document.getElementById('pipelineStageMerge') as HTMLInputElement)?.checked ?? true,
+      split: settings.stages.split,
+      transcribe: settings.stages.transcribe,
+      merge: settings.stages.merge,
     };
 
-    const maxDurationMinutes = Number((document.getElementById('pipelineMaxDuration') as HTMLInputElement)?.value ?? 30);
     const languageValue = this.languageSelect.value === 'custom' ? this.languageInput.value.trim() : this.languageSelect.value;
 
     return {
       stages,
-      autoCleanup: false,
-      saveIntermediate: true,
-      maxChunkDuration: Math.max(60, maxDurationMinutes * 60),
-      outputFormat: 'txt',
-      model: this.modelSelector?.getSelectedModel() || 'gemini-2.5-flash',
+      autoCleanup: settings.autoCleanup,
+      saveIntermediate: settings.saveIntermediate,
+      maxChunkDuration: settings.maxChunkDuration * 60,
+      outputFormat: settings.outputFormat,
+      model: settings.model,
       apiKey: null,
-      useSilenceDetection: (document.getElementById('pipelineSilenceDetection') as HTMLInputElement)?.checked ?? true,
-      language: languageValue || null,
-      includeTimestamps: (document.getElementById('pipelineIncludeTimestamps') as HTMLInputElement)?.checked ?? true,
-      speakerDiarization: (document.getElementById('pipelineSpeakerDiarization') as HTMLInputElement)?.checked ?? false,
-      temperature: 0,
-      contextWindow: 500,
-      useCache: (document.getElementById('pipelineUseCache') as HTMLInputElement)?.checked ?? true,
+      useSilenceDetection: settings.useSilenceDetection,
+      language: languageValue || settings.language || null,
+      includeTimestamps: settings.includeTimestamps,
+      speakerDiarization: settings.speakerDiarization,
+      temperature: settings.temperature,
+      contextWindow: settings.contextWindow,
+      useCache: settings.useCache,
     };
   }
 
