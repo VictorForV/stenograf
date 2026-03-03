@@ -477,30 +477,31 @@ fn process_transcription_content(
     // Parse and process each line of the transcription
     let mut processed_lines = Vec::new();
 
+    // Compile regexes once before the loop (performance fix)
+    // Timestamp capture group supports: HH:MM:SS.mmm, HH:MM:SS, MM:SS.mmm, MM:SS, bare seconds, bare seconds.mmm
+
+    // Format 1: [timecode] [something] [maybe_another_timecode] text
+    // This handles cases like: [00:01:23.456] [filename] [00:00] text
+    let re_complex = Regex::new(
+        r"^\[(\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|\d+(?:\.\d{1,3})?)\]\s*\[([^\]]+)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$",
+    )
+    .map_err(|e| format!("Regex error: {}", e))?;
+
+    // Format 2: [timecode] [something] text (two brackets)
+    let re_with_file =
+        Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|\d+(?:\.\d{1,3})?)\]\s*\[([^\]]+)\]\s*(.*)$")
+            .map_err(|e| format!("Regex error: {}", e))?;
+
+    // Format 3: [timecode] text (simple format)
+    let re_simple = Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?|\d+(?:\.\d{1,3})?)\]\s*(.*)$")
+        .map_err(|e| format!("Regex error: {}", e))?;
+
     for line in content.lines() {
         let line = line.trim();
         if line.is_empty() {
             processed_lines.push(String::new());
             continue;
         }
-
-        // Try to match different formats that merger might create
-
-        // Format 1: [timecode] [something] [maybe_another_timecode] text
-        // This handles cases like: [00:00:00] [filename] [00:00] text
-        let re_complex = Regex::new(
-            r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*\[([^\]]+)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$",
-        )
-        .map_err(|e| format!("Regex error: {}", e))?;
-
-        // Format 2: [timecode] [something] text (two brackets)
-        let re_with_file =
-            Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*\[([^\]]+)\]\s*(.*)$")
-                .map_err(|e| format!("Regex error: {}", e))?;
-
-        // Format 3: [timecode] text (simple format)
-        let re_simple = Regex::new(r"^\[(\d{1,2}:\d{2}(?::\d{2})?|\d+)\]\s*(.*)$")
-            .map_err(|e| format!("Regex error: {}", e))?;
 
         if let Some(captures) = re_complex.captures(line) {
             // Format: [timecode] [info1] [info2] text or [timecode] [info1] text
@@ -575,77 +576,54 @@ fn convert_timecode(
     target_format: &str,
     custom_format: Option<&str>,
 ) -> Result<String, String> {
-    // Parse various time formats to total seconds
     let total_seconds = parse_timecode_to_seconds(timecode)?;
+    let total_millis = (total_seconds * 1000.0).round() as i64;
+    let hours = total_millis / 3_600_000;
+    let minutes = (total_millis % 3_600_000) / 60_000;
+    let secs = (total_millis % 60_000) / 1000;
+    let millis = total_millis % 1000;
 
     match target_format {
-        "hms" => {
-            // Convert to HH:MM:SS format
-            let hours = total_seconds / 3600;
-            let minutes = (total_seconds % 3600) / 60;
-            let seconds = total_seconds % 60;
-            Ok(format!("{:02}:{:02}:{:02}", hours, minutes, seconds))
-        }
-        "hms_ms" => {
-            // Convert to HH:MM:SS.000 format (no milliseconds available, so .000)
-            let hours = total_seconds / 3600;
-            let minutes = (total_seconds % 3600) / 60;
-            let seconds = total_seconds % 60;
-            Ok(format!("{:02}:{:02}:{:02}.000", hours, minutes, seconds))
-        }
-        "seconds" => {
-            // Just total seconds
-            Ok(total_seconds.to_string())
-        }
-        "seconds_ms" => {
-            // Seconds with .0 (no milliseconds available)
-            Ok(format!("{}.0", total_seconds))
-        }
+        "hms" => Ok(format!("{:02}:{:02}:{:02}", hours, minutes, secs)),
+        "hms_ms" => Ok(format!("{:02}:{:02}:{:02}.{:03}", hours, minutes, secs, millis)),
+        "seconds" => Ok(format!("{}", total_millis / 1000)),
+        "seconds_ms" => Ok(format!("{:.3}", total_seconds)),
         "custom" => {
             if let Some(custom_fmt) = custom_format {
-                // Simple custom format processing
-                let hours = total_seconds / 3600;
-                let minutes = (total_seconds % 3600) / 60;
-                let seconds = total_seconds % 60;
-
                 let result = custom_fmt
                     .replace("HH", &format!("{:02}", hours))
                     .replace("MM", &format!("{:02}", minutes))
-                    .replace("SS", &format!("{:02}", seconds))
-                    .replace("MS", "000"); // No milliseconds available
-
+                    .replace("SS", &format!("{:02}", secs))
+                    .replace("MS", &format!("{:03}", millis));
                 Ok(result)
             } else {
                 Err("Custom format specified but no format provided".to_string())
             }
         }
-        _ => {
-            // Default: keep original MM:SS format
-            Ok(timecode.to_string())
-        }
+        _ => Ok(timecode.to_string()),
     }
 }
 
-fn parse_timecode_to_seconds(timecode: &str) -> Result<u32, String> {
+fn parse_timecode_to_seconds(timecode: &str) -> Result<f64, String> {
     let parts: Vec<&str> = timecode.split(':').collect();
 
     match parts.len() {
         2 => {
-            // MM:SS format
-            let minutes: u32 = parts[0].parse().map_err(|_| "Invalid minutes")?;
-            let seconds: u32 = parts[1].parse().map_err(|_| "Invalid seconds")?;
-            Ok(minutes * 60 + seconds)
+            // MM:SS or MM:SS.mmm
+            let minutes: f64 = parts[0].parse().map_err(|_| "Invalid minutes".to_string())?;
+            let seconds: f64 = parts[1].parse().map_err(|_| "Invalid seconds".to_string())?;
+            Ok(minutes * 60.0 + seconds)
         }
         3 => {
-            // HH:MM:SS format
-            let hours: u32 = parts[0].parse().map_err(|_| "Invalid hours")?;
-            let minutes: u32 = parts[1].parse().map_err(|_| "Invalid minutes")?;
-            let seconds: u32 = parts[2].parse().map_err(|_| "Invalid seconds")?;
-            Ok(hours * 3600 + minutes * 60 + seconds)
+            // HH:MM:SS or HH:MM:SS.mmm
+            let hours: f64 = parts[0].parse().map_err(|_| "Invalid hours".to_string())?;
+            let minutes: f64 = parts[1].parse().map_err(|_| "Invalid minutes".to_string())?;
+            let seconds: f64 = parts[2].parse().map_err(|_| "Invalid seconds".to_string())?;
+            Ok(hours * 3600.0 + minutes * 60.0 + seconds)
         }
         1 => {
-            // Maybe just seconds (e.g., "330")
-            let seconds: u32 = parts[0].parse().map_err(|_| "Invalid seconds")?;
+            // Just seconds, possibly with decimal
+            let seconds: f64 = parts[0].parse().map_err(|_| "Invalid seconds".to_string())?;
             Ok(seconds)
         }
         _ => Err(format!("Unsupported timecode format: {}", timecode)),
