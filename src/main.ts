@@ -4,6 +4,7 @@ import { ApiKeyManager } from './components/ApiKeyManager';
 import { ModelSelector } from './components/ModelSelector';
 import { PipelineControl } from './components/PipelineControl';
 import { PersistService } from './services/PersistService';
+import { escapeHtml } from './utils/escapeHtml';
 import type {
   TauriApi,
   TauriDialog,
@@ -444,7 +445,7 @@ class TranscriptionAssistant {
             </svg>
             <div class="folder-details">
               <div class="folder-label">Папка с сегментами:</div>
-              <div class="folder-path" title="${outputFolder}">${this.truncatePath(outputFolder)}</div>
+              <div class="folder-path" title="${escapeHtml(outputFolder)}">${escapeHtml(this.truncatePath(outputFolder))}</div>
             </div>
           </div>
           <button class="btn btn-primary" id="openFolderBtn">
@@ -482,8 +483,8 @@ class TranscriptionAssistant {
         segmentItem.innerHTML = `
           <div class="segment-number">${index + 1}</div>
           <div class="segment-details">
-            <div class="segment-name">${filename}</div>
-            <div class="segment-duration">${segment.duration || 'неизвестно'}</div>
+            <div class="segment-name">${escapeHtml(filename)}</div>
+            <div class="segment-duration">${escapeHtml(String(segment.duration || 'неизвестно'))}</div>
           </div>
         `;
         
@@ -863,13 +864,13 @@ class TranscriptionAssistant {
     infoContainer.innerHTML = `
       <div class="result-path">
         <span class="result-label">Файл сохранён:</span>
-        <span class="result-value" title="${filePath}">${truncatedPath}</span>
+        <span class="result-value" title="${escapeHtml(filePath)}">${escapeHtml(truncatedPath)}</span>
       </div>
       <div class="result-actions">
         <button class="btn btn-secondary" data-action="open">Открыть папку</button>
         <button class="btn btn-secondary" data-action="copy">Скопировать путь</button>
       </div>
-      ${message ? `<div class="result-message">${message}</div>` : ''}
+      ${message ? `<div class="result-message">${escapeHtml(message)}</div>` : ''}
     `;
 
     const openBtn = infoContainer.querySelector('button[data-action="open"]') as HTMLButtonElement | null;
@@ -1187,15 +1188,15 @@ class TranscriptionAssistant {
       const segmentDiv = document.createElement('div');
       segmentDiv.className = 'segment-item';
 
-      const filename = segment.path ? segment.path.split(/[\\/]/).pop() : `segment_${index + 1}`;
+      const filename = segment.path ? (segment.path.split(/[\\/]/).pop() || `segment_${index + 1}`) : `segment_${index + 1}`;
       const duration = segment.duration || 'неизвестно';
 
       segmentDiv.innerHTML = `
         <div class="segment-info">
           <div class="segment-number">${index + 1}</div>
           <div class="segment-details">
-            <div class="segment-name">${filename}</div>
-            <div class="segment-duration">${duration}</div>
+            <div class="segment-name">${escapeHtml(filename)}</div>
+            <div class="segment-duration">${escapeHtml(duration)}</div>
           </div>
         </div>
         <input type="checkbox" class="segment-checkbox" data-index="${index}" checked>
@@ -1421,7 +1422,7 @@ class TranscriptionAssistant {
       fileDiv.innerHTML = `
         <input type="checkbox" class="transcription-checkbox" data-index="${index}" checked>
         <div class="transcription-info">
-          <div class="transcription-name">${entry.name}</div>
+          <div class="transcription-name">${escapeHtml(entry.name)}</div>
           <div class="transcription-status">${status}</div>
         </div>
       `;
@@ -1487,13 +1488,16 @@ class TranscriptionAssistant {
           <button class="modal-close">&times;</button>
         </div>
         <div class="modal-body">
-          <pre>${previewText}</pre>
+          <pre class="preview-content"></pre>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="this.closest('.preview-modal').remove()">Закрыть</button>
+          <button class="btn btn-secondary modal-close-btn">Закрыть</button>
         </div>
       </div>
     `;
+
+    const preElement = modal.querySelector('.preview-content') as HTMLPreElement;
+    preElement.textContent = previewText;
 
     document.body.appendChild(modal);
 
@@ -1501,6 +1505,9 @@ class TranscriptionAssistant {
     modal.querySelector('.modal-close')!.addEventListener('click', () => {
       modal.remove();
     });
+
+    const closeBtn = modal.querySelector('.modal-close-btn') as HTMLButtonElement;
+    closeBtn.addEventListener('click', () => modal.remove());
   }
 
   private getSelectedTranscriptionEntries(): TranscriptionFileEntry[] {
