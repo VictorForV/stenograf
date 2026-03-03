@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tokio::fs;
+use tokio::process::Command;
 // use uuid::Uuid;
 
 use crate::ffmpeg::FFmpegManager;
@@ -453,12 +453,9 @@ impl AudioProcessor {
         ]);
 
         #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let output = cmd.output()?;
+        let output = cmd.output().await?;
 
         let stderr = String::from_utf8_lossy(&output.stderr);
         println!("FFmpeg silence detection output: {}", stderr);
@@ -524,12 +521,9 @@ impl AudioProcessor {
         ]);
 
         #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let output = cmd.output()?;
+        let output = cmd.output().await?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);

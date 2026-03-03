@@ -6,6 +6,7 @@ use std::process::Command;
 use tauri::Window;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
+use tokio::process::Command as TokioCommand;
 use zip::ZipArchive;
 
 pub struct FFmpegManager {
@@ -140,16 +141,13 @@ impl FFmpegManager {
     }
 
     async fn test_ffmpeg(&self, path: &Path) -> bool {
-        let mut cmd = Command::new(path);
+        let mut cmd = TokioCommand::new(path);
         cmd.arg("-version");
 
         #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        match cmd.output() {
+        match cmd.output().await {
             Ok(output) => output.status.success(),
             Err(_) => false,
         }
@@ -338,32 +336,22 @@ impl FFmpegManager {
             return Err(anyhow!("File does not exist: {}", file_path));
         }
 
-        let mut cmd = Command::new(&ffmpeg_path);
-        cmd.args([
-            "-i", file_path, "-v", "error", // Change from quiet to error to get more info
-            "-f", "null", "-",
-        ]);
+        let mut cmd = TokioCommand::new(&ffmpeg_path);
+        cmd.args(["-i", file_path, "-hide_banner"]);
 
         #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let output = cmd.output()?;
+        let output = cmd.output().await?;
 
-        // FFmpeg outputs file info to stderr, check both stderr and stdout
+        // FFmpeg outputs file info to stderr; when called with just -i and no output,
+        // it exits with error status but still prints metadata including Duration to stderr.
         let stderr_str = String::from_utf8_lossy(&output.stderr);
         let stdout_str = String::from_utf8_lossy(&output.stdout);
         let combined_output = format!("{}\n{}", stderr_str, stdout_str);
 
         println!("FFmpeg stderr: {}", stderr_str);
         println!("FFmpeg stdout: {}", stdout_str);
-
-        if !output.status.success() {
-            println!("FFmpeg failed with status: {:?}", output.status);
-            return Err(anyhow!("Failed to get file info: {}", stderr_str));
-        }
 
         // Parse duration from the Duration line in either output
         let duration = if let Some(duration_line) = combined_output
@@ -399,16 +387,13 @@ impl FFmpegManager {
         let ffmpeg_path = self.get_ffmpeg_path()?;
 
         println!("Trying alternative approach with -hide_banner");
-        let mut cmd = Command::new(&ffmpeg_path);
+        let mut cmd = TokioCommand::new(&ffmpeg_path);
         cmd.args(["-hide_banner", "-i", file_path, "-f", "null", "-"]);
 
         #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let output = cmd.output()?;
+        let output = cmd.output().await?;
 
         let stderr_str = String::from_utf8_lossy(&output.stderr);
         println!("Alternative FFmpeg output: {}", stderr_str);
