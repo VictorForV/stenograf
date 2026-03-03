@@ -865,14 +865,14 @@ class TranscriptionAssistant {
     const statusDiv = document.createElement('div');
     statusDiv.className = `status status-${type}`;
     statusDiv.textContent = message;
-    
-    const mergeCard = document.querySelector('.card:has(#transcriptionList)');
-    const existingStatus = mergeCard?.querySelector('.status');
+
+    const step4Content = document.getElementById('step4Content');
+    const existingStatus = step4Content?.querySelector('.status');
     if (existingStatus) {
       existingStatus.remove();
     }
-    
-    mergeCard?.appendChild(statusDiv);
+
+    step4Content?.appendChild(statusDiv);
     
     setTimeout(() => {
       statusDiv.remove();
@@ -1437,12 +1437,32 @@ class TranscriptionAssistant {
       }
     }
 
-    // Show results only if there are transcriptions
+    // Always reset step 4 merge state when new transcription results arrive,
+    // so stale merge output from a previous run is never shown alongside new transcriptions.
+    this.setStepStatus(4, 'pending');
+    const mergeResults = document.getElementById('mergeResults');
+    const mergeResultInfo = document.getElementById('mergeResultInfo');
+    if (mergeResults) mergeResults.style.display = 'none';
+    if (mergeResultInfo) mergeResultInfo.textContent = '';
+    // Also remove any transient merge status banner that showMergeStatus() may have created
+    const step4Content = document.getElementById('step4Content');
+    const staleStatus = step4Content?.querySelector('.status');
+    if (staleStatus) staleStatus.remove();
+
+    // Update results UI - show if transcriptions exist, hide if all failed
+    const resultsDiv = document.getElementById('transcribeResults')!;
+    const transcriptionList = document.getElementById('transcriptionList')!;
     if (result.transcriptions.length > 0) {
-      const resultsDiv = document.getElementById('transcribeResults')!;
       resultsDiv.style.display = 'block';
-      const transcriptionList = document.getElementById('transcriptionList')!;
       this.populateTranscriptionList(transcriptionList);
+    } else {
+      resultsDiv.style.display = 'none';
+      transcriptionList.textContent = '';
+      // Also clear the step 4 available-transcriptions grid to avoid stale checkboxes
+      const availableTranscriptions = document.getElementById('availableTranscriptions');
+      const availableList = document.getElementById('availableTranscriptionsList');
+      if (availableTranscriptions) availableTranscriptions.style.display = 'none';
+      if (availableList) availableList.textContent = '';
     }
     this.updateTranscriptionControls();
     this.setDefaultOutputPath();

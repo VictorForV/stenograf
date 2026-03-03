@@ -848,11 +848,22 @@ pub async fn transcribe_segments(
                         });
                     }
                     Err(e) => {
-                        log::warn!("Segment {} transcribed but failed to save: {}", index, e);
+                        // Write failures indicate persistent filesystem issues (full disk,
+                        // read-only path, etc.). Break immediately to avoid wasting API
+                        // calls on segments whose results can't be saved.
+                        log::error!("Segment {} transcribed but failed to save: {}. Stopping to avoid wasting API calls.", index, e);
                         failed_segments.push(FailedSegment {
                             index,
                             error: format!("Transcribed but failed to save: {}", e),
                         });
+                        // Mark remaining segments as failed due to write error
+                        for remaining_index in (index + 1)..total_segments {
+                            failed_segments.push(FailedSegment {
+                                index: remaining_index,
+                                error: "Skipped due to filesystem write failure on earlier segment".to_string(),
+                            });
+                        }
+                        break;
                     }
                 }
             }
@@ -867,17 +878,25 @@ pub async fn transcribe_segments(
         }
     }
 
-    // Emit completion
+    let transcriptions_count = transcriptions.len();
+    let has_failures = !failed_segments.is_empty();
+
+    // Emit completion with message reflecting actual outcome
+    let completion_message = if has_failures {
+        format!(
+            "Транскрибирование завершено с ошибками: {} из {} сегментов обработано",
+            transcriptions_count, total_segments
+        )
+    } else {
+        "Транскрибирование завершено".to_string()
+    };
     let _ = window.emit(
         "processing-progress",
         ProcessingProgress {
             progress: 100.0,
-            message: "Транскрибирование завершено".to_string(),
+            message: completion_message,
         },
     );
-
-    let transcriptions_count = transcriptions.len();
-    let has_failures = !failed_segments.is_empty();
     let message = if has_failures {
         format!(
             "Transcribed {} of {} segments ({} failed)",
