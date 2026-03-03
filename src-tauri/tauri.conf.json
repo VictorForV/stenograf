@@ -21,8 +21,7 @@
         "all": true
       },
       "fs": {
-        "all": true,
-        "scope": ["$APPDATA", "$APPLOCALDATA", "$APPCONFIG", "$APPLOG", "$DOCUMENT", "$DOWNLOAD"]
+        "all": false
       },
       "dialog": {
         "all": false,

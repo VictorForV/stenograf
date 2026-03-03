@@ -448,9 +448,10 @@ pub async fn open_folder(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        // Use cmd /c start to handle paths with special characters better
-        std::process::Command::new("cmd")
-            .args(["/c", "start", "", &path])
+        // Use explorer.exe directly to avoid cmd.exe shell metacharacter injection
+        // (&, |, ^, etc. in folder names would be interpreted by cmd /c)
+        std::process::Command::new("explorer.exe")
+            .arg(&path)
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .spawn()
             .map_err(|e| format!("Failed to open folder: {}", e))?;
@@ -464,6 +465,25 @@ pub async fn open_folder(path: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn read_text_file(path: String) -> Result<String, String> {
+    let p = std::path::Path::new(&path);
+    if !p.exists() {
+        return Err(format!("File does not exist: {}", path));
+    }
+    if !p.is_file() {
+        return Err(format!("Path is not a file: {}", path));
+    }
+    // Only allow reading transcription-related file types
+    match p.extension().and_then(|e| e.to_str()) {
+        Some("txt") | Some("srt") | Some("md") => {}
+        _ => return Err("Only .txt, .srt, and .md files are allowed".to_string()),
+    }
+    fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("Failed to read file: {}", e))
 }
 
 fn process_transcription_content(

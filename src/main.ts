@@ -1485,14 +1485,13 @@ class TranscriptionAssistant {
     }
 
     try {
-      const { readTextFile } = await import('@tauri-apps/api/fs');
-
       const transcriptionPayload = await Promise.all(
         selectedEntries.map(async (entry): Promise<TranscriptionResult> => {
           let text = entry.text;
 
           if (!text) {
-            text = await readTextFile(entry.path);
+            // Read via backend command — not restricted by Tauri fs-scope
+            text = await this.invoke<string>('read_text_file', { path: entry.path });
             entry.text = text;
           }
 
