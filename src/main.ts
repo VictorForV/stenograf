@@ -380,7 +380,8 @@ class TranscriptionAssistant {
 
   private updateProgress(progress: number, message: string) {
     // Determine which progress bar to update based on message content
-    const isTranscribing = message.includes('транскриб') || message.includes('Transcrib') || message.includes('transcrib');
+    const lowerMessage = message.toLowerCase();
+    const isTranscribing = lowerMessage.includes('транскриб') || lowerMessage.includes('transcrib');
 
     // Try specific progress bars first, then fall back
     let fillId: string;
