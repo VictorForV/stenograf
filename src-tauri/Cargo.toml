@@ -45,6 +45,10 @@ nonzero_ext = "0.3"
 # File hashing for cache
 blake3 = "1.5"
 
+# Linux tar.xz extraction
+tar = "0.4"
+xz2 = "0.1"
+
 # Testing dependencies
 [dev-dependencies]
 tokio-test = "0.4"

@@ -87,16 +87,26 @@ impl FFmpegManager {
     }
 
     fn find_system_ffmpeg(&self) -> Option<PathBuf> {
+        // Try PATH lookup using the correct OS tool
         #[cfg(target_os = "windows")]
-        let command = "ffmpeg.exe";
+        let probe_result = Command::new("where").arg("ffmpeg.exe").output();
         #[cfg(not(target_os = "windows"))]
-        let command = "ffmpeg";
+        let probe_result = Command::new("which").arg("ffmpeg").output();
 
-        if let Ok(output) = Command::new("which").arg(command).output() {
+        if let Ok(output) = probe_result {
             if output.status.success() {
-                let path_str = String::from_utf8_lossy(&output.stdout);
-                let trimmed_path = path_str.trim();
-                return Some(PathBuf::from(trimmed_path));
+                let path_str = String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !path_str.is_empty() {
+                    let path = PathBuf::from(&path_str);
+                    if path.exists() {
+                        return Some(path);
+                    }
+                }
             }
         }
 
@@ -178,6 +188,9 @@ impl FFmpegManager {
         let mut downloaded = 0u64;
         let mut stream = response.bytes_stream();
 
+        #[cfg(target_os = "linux")]
+        let archive_path = ffmpeg_dir.join("ffmpeg.tar.xz");
+        #[cfg(not(target_os = "linux"))]
         let archive_path = ffmpeg_dir.join("ffmpeg.zip");
         let mut file = fs::File::create(&archive_path).await?;
 
@@ -249,33 +262,66 @@ impl FFmpegManager {
     }
 
     async fn extract_ffmpeg(&self, archive_path: &Path) -> Result<()> {
-        let file = std::fs::File::open(archive_path)?;
-        let mut archive = ZipArchive::new(file)?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::io::BufReader;
+            use xz2::read::XzDecoder;
+            use tar::Archive;
 
-        for i in 0..archive.len() {
-            let mut file = archive.by_index(i)?;
-            let file_path = file.mangled_name();
+            let ffmpeg_dir = archive_path.parent().unwrap();
+            let file = std::fs::File::open(archive_path)?;
+            let decoder = XzDecoder::new(BufReader::new(file));
+            let mut archive = Archive::new(decoder);
 
-            if file_path.file_name().unwrap_or_default() == "ffmpeg"
-                || file_path.file_name().unwrap_or_default() == "ffmpeg.exe"
-            {
-                let target_path = &self.ffmpeg_path;
-                let mut target_file = std::fs::File::create(target_path)?;
-                std::io::copy(&mut file, &mut target_file)?;
-
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mut perms = std::fs::metadata(target_path)?.permissions();
-                    perms.set_mode(0o755);
-                    std::fs::set_permissions(target_path, perms)?;
+            for entry in archive.entries()? {
+                let mut entry = entry?;
+                let path = entry.path()?.to_path_buf();
+                if let Some(name) = path.file_name() {
+                    if name == "ffmpeg" {
+                        let output_path = ffmpeg_dir.join("ffmpeg");
+                        entry.unpack(&output_path)?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            std::fs::set_permissions(&output_path, std::fs::Permissions::from_mode(0o755))?;
+                        }
+                        return Ok(());
+                    }
                 }
-
-                break;
             }
+            return Err(anyhow!("ffmpeg binary not found in tar.xz archive"));
         }
 
-        Ok(())
+        #[cfg(not(target_os = "linux"))]
+        {
+            let file = std::fs::File::open(archive_path)?;
+            let mut archive = ZipArchive::new(file)?;
+
+            for i in 0..archive.len() {
+                let mut file = archive.by_index(i)?;
+                let file_path = file.mangled_name();
+
+                if file_path.file_name().unwrap_or_default() == "ffmpeg"
+                    || file_path.file_name().unwrap_or_default() == "ffmpeg.exe"
+                {
+                    let target_path = &self.ffmpeg_path;
+                    let mut target_file = std::fs::File::create(target_path)?;
+                    std::io::copy(&mut file, &mut target_file)?;
+
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let mut perms = std::fs::metadata(target_path)?.permissions();
+                        perms.set_mode(0o755);
+                        std::fs::set_permissions(target_path, perms)?;
+                    }
+
+                    break;
+                }
+            }
+
+            Ok(())
+        }
     }
 
     pub async fn get_file_info(&self, file_path: &str) -> Result<(String, f64)> {
