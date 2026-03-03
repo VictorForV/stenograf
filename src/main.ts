@@ -1427,15 +1427,22 @@ class TranscriptionAssistant {
     // Завершить шаг 3 и включить шаг 4
     if (result.success) {
       this.setStepStatus(3, 'completed');
+      this.enableStep(4);
     } else {
       this.setStepStatus(3, 'error');
       const failedCount = result.failed_segments?.length || 0;
       const totalCount = result.total_segments || 0;
-      this.showError(
-        `Транскрибирование частично завершено: ${failedCount} из ${totalCount} сегментов не удалось обработать`
-      );
+      if (failedCount === totalCount) {
+        this.showError(
+          `Транскрибирование не удалось: все ${totalCount} сегментов не удалось обработать`
+        );
+      } else {
+        this.showError(
+          `Транскрибирование частично завершено: ${failedCount} из ${totalCount} сегментов не удалось обработать`
+        );
+        this.enableStep(4);
+      }
     }
-    this.enableStep(4);
     this.updateTranscriptionControls();
     this.setDefaultOutputPath();
 
