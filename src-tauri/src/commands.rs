@@ -825,23 +825,36 @@ pub async fn transcribe_segments(
                 let mut transcript_path = PathBuf::from(&segment.path);
                 transcript_path.set_extension("txt");
 
-                if let Some(parent) = transcript_path.parent() {
-                    fs::create_dir_all(parent)
+                let write_result = async {
+                    if let Some(parent) = transcript_path.parent() {
+                        fs::create_dir_all(parent)
+                            .await
+                            .map_err(|e| format!("Failed to prepare transcription folder: {}", e))?;
+                    }
+                    fs::write(&transcript_path, result.text.as_bytes())
                         .await
-                        .map_err(|e| format!("Failed to prepare transcription folder: {}", e))?;
+                        .map_err(|e| format!("Failed to write transcription: {}", e))?;
+                    Ok::<(), String>(())
+                }.await;
+
+                match write_result {
+                    Ok(()) => {
+                        transcriptions.push(TranscriptionResult {
+                            path: transcript_path.to_string_lossy().to_string(),
+                            text: result.text,
+                            segment_index: index,
+                            start_time: segment.start_time,
+                            confidence: result.confidence,
+                        });
+                    }
+                    Err(e) => {
+                        log::warn!("Segment {} transcribed but failed to save: {}", index, e);
+                        failed_segments.push(FailedSegment {
+                            index,
+                            error: format!("Transcribed but failed to save: {}", e),
+                        });
+                    }
                 }
-
-                fs::write(&transcript_path, result.text.as_bytes())
-                    .await
-                    .map_err(|e| format!("Failed to write transcription: {}", e))?;
-
-                transcriptions.push(TranscriptionResult {
-                    path: transcript_path.to_string_lossy().to_string(),
-                    text: result.text,
-                    segment_index: index,
-                    start_time: segment.start_time,
-                    confidence: result.confidence,
-                });
             }
             Err(e) => {
                 let error_msg = format!("Failed to transcribe segment {}: {}", index, e);

@@ -1417,13 +1417,6 @@ class TranscriptionAssistant {
     const progressDiv = document.getElementById('transcribeProgress')!;
     progressDiv.style.display = 'none';
 
-    // Показать результаты
-    const resultsDiv = document.getElementById('transcribeResults')!;
-    resultsDiv.style.display = 'block';
-
-    const transcriptionList = document.getElementById('transcriptionList')!;
-    this.populateTranscriptionList(transcriptionList);
-
     // Завершить шаг 3 и включить шаг 4
     if (result.success) {
       this.setStepStatus(3, 'completed');
@@ -1442,6 +1435,14 @@ class TranscriptionAssistant {
         );
         this.enableStep(4);
       }
+    }
+
+    // Show results only if there are transcriptions
+    if (result.transcriptions.length > 0) {
+      const resultsDiv = document.getElementById('transcribeResults')!;
+      resultsDiv.style.display = 'block';
+      const transcriptionList = document.getElementById('transcriptionList')!;
+      this.populateTranscriptionList(transcriptionList);
     }
     this.updateTranscriptionControls();
     this.setDefaultOutputPath();
