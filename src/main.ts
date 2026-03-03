@@ -67,7 +67,9 @@ async function initApp() {
     console.log('✅ API Tauri успешно загружены');
     console.log('🏗️ Creating TranscriptionAssistant instance...');
     const app = new TranscriptionAssistant(invoke, open, listen);
-    (window as any).app = app;
+    if (import.meta.env.DEV) {
+      (window as unknown as { app: TranscriptionAssistant }).app = app;
+    }
 
     console.log('🧠 Initializing pipeline controls...');
     // Попробуем найти элемент селектора модели, но не будем падать если его нет
@@ -724,11 +726,7 @@ class TranscriptionAssistant {
       console.log('Frontend: Длина пути:', folderPath.length);
       console.log('Frontend: Существует ли путь:', folderPath !== null && folderPath !== undefined);
       
-      // Fix path for Windows - ensure double backslashes for JSON serialization
-      const fixedPath = folderPath.replace(/\\/g, '\\\\');
-      console.log('Frontend: Fixed path:', fixedPath);
-      
-      await this.invoke('open_folder', { path: fixedPath });
+      await this.invoke('open_folder', { path: folderPath });
       console.log('Frontend: Команда open_folder выполнена успешно');
     } catch (error) {
       console.error('Ошибка открытия папки с сегментами:', error);
