@@ -360,13 +360,27 @@ class TranscriptionAssistant {
 
 
   private updateProgress(progress: number, message: string) {
-    const progressFill = document.getElementById('progressFill');
-    const progressText = document.getElementById('progressText');
+    // Determine which progress bar to update based on message content
+    const isTranscribing = message.includes('транскриб') || message.includes('Transcrib') || message.includes('transcrib');
 
-    if (progressFill) {
-      (progressFill as HTMLElement).style.width = `${progress}%`;
+    // Try specific progress bars first, then fall back
+    let fillId: string;
+    let textId: string;
+
+    if (isTranscribing) {
+      fillId = 'transcribeProgressFill';
+      textId = 'transcribeProgressText';
+    } else {
+      fillId = 'splittingProgressFill';
+      textId = 'splittingProgressText';
     }
 
+    const progressFill = document.getElementById(fillId);
+    const progressText = document.getElementById(textId);
+
+    if (progressFill) {
+      (progressFill as HTMLElement).style.width = `${Math.min(100, progress)}%`;
+    }
     if (progressText) {
       progressText.textContent = message;
     }
