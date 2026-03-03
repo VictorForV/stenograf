@@ -70,13 +70,17 @@ impl GeminiClient {
         };
 
         let url = format!(
-            "{}/{}?key={}",
+            "{}/{}",
             self.base_url,
-            self.model.endpoint(),
-            self.api_key
+            self.model.endpoint()
         );
 
-        let response = self.client.post(&url).json(&test_request).send().await?;
+        let response = self.client
+            .post(&url)
+            .header("x-goog-api-key", &self.api_key)
+            .json(&test_request)
+            .send()
+            .await?;
 
         Ok(response.status().is_success())
     }
@@ -116,13 +120,17 @@ impl GeminiClient {
         };
 
         let url = format!(
-            "{}/{}?key={}",
+            "{}/{}",
             self.base_url,
-            self.model.endpoint(),
-            self.api_key
+            self.model.endpoint()
         );
 
-        let response = self.client.post(&url).json(&gemini_request).send().await?;
+        let response = self.client
+            .post(&url)
+            .header("x-goog-api-key", &self.api_key)
+            .json(&gemini_request)
+            .send()
+            .await?;
 
         if !response.status().is_success() {
             let error_text = response
