@@ -93,7 +93,11 @@ impl ContextManager {
     pub fn update_context(&mut self, new_context: String) {
         if new_context.len() > self.max_context_length {
             // Truncate to max length, preferring the end
-            let start = new_context.len() - self.max_context_length;
+            let target_start = new_context.len() - self.max_context_length;
+            let mut start = target_start;
+            while !new_context.is_char_boundary(start) && start < new_context.len() {
+                start += 1;
+            }
             self.previous_context = Some(new_context[start..].to_string());
         } else {
             self.previous_context = Some(new_context);

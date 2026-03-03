@@ -906,7 +906,11 @@ pub async fn preview_merged_transcription(
 
     // Limit preview to first 2000 characters for UI
     let truncated_preview = if preview.len() > 2000 {
-        format!("{}...\n\n[Предпросмотр ограничен первыми 2000 символами]", &preview[..2000])
+        let mut end = 2000;
+        while !preview.is_char_boundary(end) && end > 0 {
+            end -= 1;
+        }
+        format!("{}...\n\n[Предпросмотр ограничен первыми 2000 символами]", &preview[..end])
     } else {
         preview
     };
@@ -1032,9 +1036,14 @@ pub async fn restore_pipeline_state(
         .unwrap_or("unknown");
 
     let parent_dir = input_path.parent().unwrap_or(Path::new("."));
-    let work_dir = parent_dir.join(format!("{}_transcription", file_name));
+    let work_dir_transcription = parent_dir.join(format!("{}_transcription", file_name));
+    let work_dir_segments = parent_dir.join(format!("{}_segments", file_name));
 
-    if !work_dir.exists() {
+    let work_dir = if work_dir_transcription.exists() {
+        work_dir_transcription
+    } else if work_dir_segments.exists() {
+        work_dir_segments
+    } else {
         return Ok(RestoreStateResponse {
             success: false,
             segments: Vec::new(),
@@ -1042,7 +1051,7 @@ pub async fn restore_pipeline_state(
             working_directory: String::new(),
             message: "No existing working directory found".to_string(),
         });
-    }
+    };
 
     let chunks_dir = storage.get_chunks_directory(&work_dir).await;
     let transcriptions_dir = storage.get_transcriptions_directory(&work_dir).await;
