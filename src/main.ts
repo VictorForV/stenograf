@@ -129,6 +129,7 @@ class TranscriptionAssistant {
   private invoke: TauriApi['invoke'];
   private open: TauriDialog['open'];
   private listen: TauriListen;
+  private hasStoredApiKey: boolean = false;
 
   constructor(
     invoke: TauriApi['invoke'],
@@ -141,6 +142,20 @@ class TranscriptionAssistant {
     this.initializeSteps();
     this.initializeEventListeners();
     this.setupTauriEventListeners();
+    this.checkStoredApiKey();
+  }
+
+  private async checkStoredApiKey() {
+    try {
+      const status = await this.invoke<{ stored: boolean; valid: boolean }>('get_api_key_status');
+      this.hasStoredApiKey = status.stored;
+      if (status.stored) {
+        this.showApiKeyStatus('API ключ сохранён', 'success');
+      }
+      this.checkTranscriptionReadiness();
+    } catch (error) {
+      // Ignore — key not stored or command not available
+    }
   }
 
   private initializeSteps() {
@@ -184,6 +199,10 @@ class TranscriptionAssistant {
     selectFileBtn.addEventListener('click', this.selectFile.bind(this));
     startSplittingBtn.addEventListener('click', this.startSplitting.bind(this));
     saveApiKeyBtn.addEventListener('click', this.saveApiKey.bind(this));
+    const removeApiKeyBtn = document.getElementById('removeApiKeyBtn');
+    if (removeApiKeyBtn) {
+      removeApiKeyBtn.addEventListener('click', this.removeApiKey.bind(this));
+    }
     transcribeAllBtn.addEventListener('click', this.transcribeAllSegments.bind(this));
     transcribeSelectedBtn.addEventListener('click', this.transcribeSelectedSegments.bind(this));
     mergeBtn.addEventListener('click', this.mergeTranscriptions.bind(this));
@@ -1247,10 +1266,24 @@ class TranscriptionAssistant {
     try {
       await this.invoke('save_api_key', { apiKey });
       this.showApiKeyStatus('API ключ сохранен', 'success');
+      this.hasStoredApiKey = true;
       this.checkTranscriptionReadiness();
     } catch (error) {
       console.error('Ошибка сохранения API ключа:', error);
       this.showApiKeyStatus('Ошибка сохранения API ключа', 'error');
+    }
+  }
+
+  private async removeApiKey() {
+    try {
+      await this.invoke('remove_api_key');
+      const apiKeyInput = document.getElementById('apiKeyInput') as HTMLInputElement;
+      apiKeyInput.value = '';
+      this.showApiKeyStatus('API ключ удалён', 'success');
+      this.hasStoredApiKey = false;
+      this.checkTranscriptionReadiness();
+    } catch (error) {
+      this.showApiKeyStatus(`Ошибка удаления: ${error}`, 'error');
     }
   }
 
@@ -1267,7 +1300,7 @@ class TranscriptionAssistant {
 
   private checkTranscriptionReadiness() {
     const apiKeyInput = document.getElementById('apiKeyInput') as HTMLInputElement;
-    const hasApiKey = apiKeyInput.value.trim().length > 0;
+    const hasApiKey = apiKeyInput.value.trim().length > 0 || this.hasStoredApiKey;
     const hasSegments = this.state.audioSegments.length > 0;
 
     (document.getElementById('transcribeAllBtn') as HTMLButtonElement).disabled = !(hasApiKey && hasSegments);
@@ -1541,8 +1574,8 @@ class TranscriptionAssistant {
 
     // Проверить API ключ
     const apiKeyInput = document.getElementById('apiKeyInput') as HTMLInputElement;
-    if (!apiKeyInput.value.trim()) {
-      this.showError('Введите API ключ для транскрибирования');
+    if (!apiKeyInput.value.trim() && !this.hasStoredApiKey) {
+      this.showError('Введите и сохраните API ключ для транскрибирования');
       return;
     }
 
