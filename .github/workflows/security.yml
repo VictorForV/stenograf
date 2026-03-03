@@ -34,12 +34,12 @@ jobs:
       - name: Audit Rust dependencies
         run: |
           cargo install cargo-audit
-          cd src-tauri && cargo audit || echo "Audit completed with warnings"
+          cd src-tauri && cargo audit
 
       - name: Run Rust security checks
         run: |
           cargo install cargo-deny
-          cd src-tauri && cargo deny check --hide-inclusion-graph || echo "Security check completed with warnings"
+          cd src-tauri && cargo deny check --hide-inclusion-graph
 
   codeql:
     name: CodeQL Analysis
