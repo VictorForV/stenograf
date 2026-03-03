@@ -792,7 +792,7 @@ pub async fn transcribe_segments(
         punctuation_mode: PunctuationMode::Auto,
         output_format: OutputFormat::PlainText,
         temperature: 0.0,
-        context_window: 30,
+        context_window: 500,
     };
 
     let mut engine = TranscriptionEngine::new(client, options);

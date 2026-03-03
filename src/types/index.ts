@@ -56,10 +56,17 @@ export interface TranscriptionResult {
   confidence: number;
 }
 
+export interface FailedSegment {
+  index: number;
+  error: string;
+}
+
 export interface TranscribeSegmentsResponse {
   success: boolean;
   transcriptions: TranscriptionResult[];
   message: string;
+  failed_segments: FailedSegment[];
+  total_segments: number;
 }
 
 export interface FullPipelineResponse {

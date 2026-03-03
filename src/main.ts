@@ -436,9 +436,9 @@ class TranscriptionAssistant {
     this.updateProgress(100, 'Обработка завершена!');
     
     // Add green gradient to completed progress bar
-    const progressFill = document.getElementById('progressFill');
-    if (progressFill) {
-      progressFill.classList.add('completed');
+    const splittingFill = document.getElementById('splittingProgressFill');
+    if (splittingFill) {
+      splittingFill.classList.add('completed');
     }
     // Показать раздел результатов и отобразить обработанные сегменты (если элемент существует)
     const legacyResultsSection = document.getElementById('resultsSection');
@@ -1425,7 +1425,16 @@ class TranscriptionAssistant {
     this.populateTranscriptionList(transcriptionList);
 
     // Завершить шаг 3 и включить шаг 4
-    this.setStepStatus(3, 'completed');
+    if (result.success) {
+      this.setStepStatus(3, 'completed');
+    } else {
+      this.setStepStatus(3, 'error');
+      const failedCount = result.failed_segments?.length || 0;
+      const totalCount = result.total_segments || 0;
+      this.showError(
+        `Транскрибирование частично завершено: ${failedCount} из ${totalCount} сегментов не удалось обработать`
+      );
+    }
     this.enableStep(4);
     this.updateTranscriptionControls();
     this.setDefaultOutputPath();
