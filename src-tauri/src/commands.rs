@@ -429,6 +429,15 @@ pub async fn export_merged_transcription(
 #[tauri::command]
 pub async fn open_folder(path: String) -> Result<(), String> {
     println!("Opening folder: {}", path);
+
+    let p = std::path::Path::new(&path);
+    if !p.exists() {
+        return Err("Path does not exist".to_string());
+    }
+    if !p.is_dir() {
+        return Err("Path is not a directory".to_string());
+    }
+
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
