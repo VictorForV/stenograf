@@ -660,11 +660,19 @@ pub struct TranscribeSegmentsRequest {
     pub speaker_diarization: bool,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FailedSegment {
+    pub index: usize,
+    pub error: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TranscribeSegmentsResponse {
     pub success: bool,
     pub transcriptions: Vec<TranscriptionResult>,
     pub message: String,
+    pub failed_segments: Vec<FailedSegment>,
+    pub total_segments: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -769,6 +777,8 @@ pub async fn transcribe_segments(
 
     let mut engine = TranscriptionEngine::new(client, options);
     let mut transcriptions = Vec::new();
+    let mut failed_segments: Vec<FailedSegment> = Vec::new();
+    let total_segments = request.segments.len();
 
     // Process each segment
     for (index, segment) in request.segments.iter().enumerate() {
@@ -814,8 +824,12 @@ pub async fn transcribe_segments(
                 });
             }
             Err(e) => {
-                println!("Failed to transcribe segment {}: {}", index, e);
-                // Continue with other segments
+                let error_msg = format!("Failed to transcribe segment {}: {}", index, e);
+                log::warn!("{}", error_msg);
+                failed_segments.push(FailedSegment {
+                    index,
+                    error: e.to_string(),
+                });
             }
         }
     }
@@ -830,10 +844,22 @@ pub async fn transcribe_segments(
     );
 
     let transcriptions_count = transcriptions.len();
+    let has_failures = !failed_segments.is_empty();
+    let message = if has_failures {
+        format!(
+            "Transcribed {} of {} segments ({} failed)",
+            transcriptions_count, total_segments, failed_segments.len()
+        )
+    } else {
+        format!("Successfully transcribed {} segments", transcriptions_count)
+    };
+
     Ok(TranscribeSegmentsResponse {
-        success: true,
+        success: !has_failures,
         transcriptions,
-        message: format!("Successfully transcribed {} segments", transcriptions_count),
+        message,
+        failed_segments,
+        total_segments,
     })
 }
 
