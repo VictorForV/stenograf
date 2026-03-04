@@ -97,7 +97,7 @@ mod tests {
         let storage = SecureStorage::new();
 
         // Test valid format
-        assert!(storage.validate_key_format("AIzaSyDdI0hCZtE6vySjMm-WEfRq3CPzqKqqsHI"));
+        assert!(storage.validate_key_format("test_valid_key_abcdefghijklmnop"));
 
         // Test invalid formats
         assert!(!storage.validate_key_format(""));
@@ -111,7 +111,7 @@ mod tests {
         // Use a test service name to avoid conflicts
         let storage = SecureStorage::with_service_name("transcription-assistant-test".to_string());
 
-        let test_key = "AIzaSyDdI0hCZtE6vySjMm-WEfRq3CPzqKqqsHI";
+        let test_key = "test_valid_key_abcdefghijklmnop";
 
         // Clean up any existing test data
         let _ = storage.delete_api_key().await;

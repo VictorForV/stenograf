@@ -422,7 +422,8 @@ impl TranscriptionMerger {
         }
 
         // Sort by start time
-        all_segments.sort_by(|a, b| a.start_time.partial_cmp(&b.start_time).unwrap());
+        all_segments
+            .sort_by(|a, b| a.start_time.partial_cmp(&b.start_time).unwrap_or(std::cmp::Ordering::Equal));
 
         match self.merge_options.output_format {
             FileFormat::Srt => self.format_as_srt(&all_segments),

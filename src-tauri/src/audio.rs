@@ -309,7 +309,7 @@ impl AudioProcessor {
         }
 
         // Sort and deduplicate
-        silence_points.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        silence_points.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         silence_points.dedup_by(|a, b| (*a - *b).abs() < 0.1);
 
         Ok(silence_points)
