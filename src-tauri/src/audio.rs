@@ -122,7 +122,10 @@ impl AudioProcessor {
         options: ProcessingOptions,
         progress_callback: impl Fn(f32, String) + Clone,
     ) -> Result<Vec<AudioChunk>> {
-        println!("Starting audio processing for: {} to directory: {:?}", input_path, target_directory);
+        println!(
+            "Starting audio processing for: {} to directory: {:?}",
+            input_path, target_directory
+        );
         progress_callback(0.0, "Анализ аудиофайла...".to_string());
 
         // Get file info

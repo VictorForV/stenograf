@@ -87,6 +87,7 @@ impl FFmpegManager {
         Err(anyhow!("FFmpeg not found"))
     }
 
+    // Sync is OK here — just a quick PATH probe, not a long-running process
     fn find_system_ffmpeg(&self) -> Option<PathBuf> {
         // Try PATH lookup using the correct OS tool
         #[cfg(target_os = "windows")]
