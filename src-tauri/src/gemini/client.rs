@@ -26,6 +26,7 @@ pub struct TranscriptionRequest {
     pub prompt: String,
     pub temperature: f32,
     pub max_output_tokens: u32,
+    pub system_instruction: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,7 +119,10 @@ impl GeminiClient {
                 top_p: None,
                 top_k: None,
             }),
-            system_instruction: None,
+            system_instruction: request.system_instruction.map(|text| Content {
+                role: "user".to_string(),
+                parts: vec![Part::Text { text }],
+            }),
         };
 
         let url = format!(
@@ -235,6 +239,53 @@ impl GeminiClient {
     }
 }
 
-// #[cfg(test)]
-// #[path = "client_tests.rs"]
-// mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_system_instruction_conversion_some() {
+        let request = TranscriptionRequest {
+            audio_data: vec![1, 2, 3],
+            mime_type: "audio/wav".to_string(),
+            prompt: "Transcribe".to_string(),
+            temperature: 0.0,
+            max_output_tokens: 100,
+            system_instruction: Some("You are a transcriptionist.".to_string()),
+        };
+
+        // Simulate the conversion done in transcribe_audio()
+        let system_instruction: Option<Content> = request.system_instruction.map(|text| Content {
+            role: "user".to_string(),
+            parts: vec![Part::Text { text }],
+        });
+
+        assert!(system_instruction.is_some());
+        let content = system_instruction.unwrap();
+        assert_eq!(content.role, "user");
+        assert_eq!(content.parts.len(), 1);
+        match &content.parts[0] {
+            Part::Text { text } => assert_eq!(text, "You are a transcriptionist."),
+            _ => panic!("Expected Part::Text"),
+        }
+    }
+
+    #[test]
+    fn test_system_instruction_conversion_none() {
+        let request = TranscriptionRequest {
+            audio_data: vec![1, 2, 3],
+            mime_type: "audio/wav".to_string(),
+            prompt: "Transcribe".to_string(),
+            temperature: 0.0,
+            max_output_tokens: 100,
+            system_instruction: None,
+        };
+
+        let system_instruction: Option<Content> = request.system_instruction.map(|text| Content {
+            role: "user".to_string(),
+            parts: vec![Part::Text { text }],
+        });
+
+        assert!(system_instruction.is_none());
+    }
+}

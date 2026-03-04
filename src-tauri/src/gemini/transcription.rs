@@ -299,6 +299,7 @@ impl TranscriptionEngine {
             prompt,
             temperature: self.options.temperature,
             max_output_tokens: 16384, // Increased for longer audio segments (30 min chunks)
+            system_instruction: None,
         };
 
         // Send to Gemini API with retry logic

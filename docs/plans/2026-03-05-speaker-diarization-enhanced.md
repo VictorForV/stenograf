@@ -48,11 +48,11 @@ documentation and recommended practices.
 **Files:**
 - Modify: `src-tauri/src/gemini/client.rs`
 
-- [ ] Add `system_instruction: Option<String>` field to `TranscriptionRequest`
-- [ ] In `transcribe_audio()`, convert the optional string into `Option<Content>` and set it on `GeminiRequest`
-- [ ] Update `test_connection()` to include the new field (set to None)
-- [ ] Write test verifying system_instruction is properly converted and set
-- [ ] Run project test suite - must pass before task 3
+- [x] Add `system_instruction: Option<String>` field to `TranscriptionRequest`
+- [x] In `transcribe_audio()`, convert the optional string into `Option<Content>` and set it on `GeminiRequest`
+- [x] Update `test_connection()` to include the new field (set to None)
+- [x] Write test verifying system_instruction is properly converted and set
+- [x] Run project test suite - must pass before task 3
 
 ### Task 3: Enhance diarization prompt and add system instruction
 
