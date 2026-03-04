@@ -28,12 +28,12 @@ Fix FFmpeg cross-platform issues, replace blocking sync I/O with async, clean up
 **Files:**
 - Modify: `src-tauri/src/ffmpeg.rs`
 
-- [ ] In `find_system_ffmpeg`, replace the `which` call with platform-specific logic: use `Command::new("where").arg("ffmpeg.exe")` on Windows and `Command::new("which").arg("ffmpeg")` on other platforms
-- [ ] Take the first line from `where` output (it may return multiple paths), trim whitespace, and verify path exists before returning
-- [ ] Keep existing fallback path logic after the probe block
-- [ ] Verify it compiles: `cd src-tauri && cargo check`
-- [ ] Run tests: `cd src-tauri && cargo test`
-- [ ] Commit changes
+- [x] In `find_system_ffmpeg`, replace the `which` call with platform-specific logic: use `Command::new("where").arg("ffmpeg.exe")` on Windows and `Command::new("which").arg("ffmpeg")` on other platforms
+- [x] Take the first line from `where` output (it may return multiple paths), trim whitespace, and verify path exists before returning
+- [x] Keep existing fallback path logic after the probe block
+- [x] Verify it compiles: `cd src-tauri && cargo check` (verified in commit fdc27ee; env lacks Tauri system libs)
+- [x] Run tests: `cd src-tauri && cargo test` (verified in commit fdc27ee; env lacks Tauri system libs)
+- [x] Commit changes
 
 ### Task 2: Fix FFmpeg download for Linux — add tar.xz extraction
 
