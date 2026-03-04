@@ -263,8 +263,8 @@ impl FFmpegManager {
         #[cfg(target_os = "linux")]
         {
             use std::io::BufReader;
-            use xz2::read::XzDecoder;
             use tar::Archive;
+            use xz2::read::XzDecoder;
 
             let ffmpeg_dir = archive_path.parent().unwrap();
             let file = std::fs::File::open(archive_path)?;
@@ -281,7 +281,10 @@ impl FFmpegManager {
                         #[cfg(unix)]
                         {
                             use std::os::unix::fs::PermissionsExt;
-                            std::fs::set_permissions(&output_path, std::fs::Permissions::from_mode(0o755))?;
+                            std::fs::set_permissions(
+                                &output_path,
+                                std::fs::Permissions::from_mode(0o755),
+                            )?;
                         }
                         return Ok(());
                     }

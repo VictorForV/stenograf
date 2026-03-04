@@ -41,13 +41,13 @@ Fix FFmpeg cross-platform issues, replace blocking sync I/O with async, clean up
 - Modify: `src-tauri/Cargo.toml`
 - Modify: `src-tauri/src/ffmpeg.rs`
 
-- [ ] Add `tar = "0.4"`, `flate2 = "1.0"`, `xz2 = "0.1"` to `[dependencies]` in `src-tauri/Cargo.toml`
-- [ ] Fix archive filename: use `ffmpeg.tar.xz` on Linux via `#[cfg(target_os = "linux")]`, keep `ffmpeg.zip` for other platforms
-- [ ] Replace `extract_ffmpeg` with platform-specific logic: on Linux use `XzDecoder` + `tar::Archive` to find and extract the `ffmpeg` binary; on non-Linux use existing `zip::ZipArchive` logic
-- [ ] Set executable permissions (`0o755`) on extracted binary on Unix
-- [ ] Verify it compiles: `cd src-tauri && cargo check`
-- [ ] Run tests: `cd src-tauri && cargo test`
-- [ ] Commit changes
+- [x] Add `tar = "0.4"`, `flate2 = "1.0"`, `xz2 = "0.1"` to `[dependencies]` in `src-tauri/Cargo.toml`
+- [x] Fix archive filename: use `ffmpeg.tar.xz` on Linux via `#[cfg(target_os = "linux")]`, keep `ffmpeg.zip` for other platforms
+- [x] Replace `extract_ffmpeg` with platform-specific logic: on Linux use `XzDecoder` + `tar::Archive` to find and extract the `ffmpeg` binary; on non-Linux use existing `zip::ZipArchive` logic
+- [x] Set executable permissions (`0o755`) on extracted binary on Unix
+- [x] Verify it compiles: `cd src-tauri && cargo check`
+- [x] Run tests: `cd src-tauri && cargo test`
+- [x] Commit changes
 
 ### Task 3: Replace blocking `std::process::Command` with `tokio::process::Command`
 
