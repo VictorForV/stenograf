@@ -527,8 +527,7 @@ impl TranscriptionEngine {
         Some(
             "Ты — профессиональный транскрибатор аудио с многолетним опытом. \
              Твоя задача — создавать точные, чистые транскрипции с правильной идентификацией спикеров. \
-             Ты внимателен к деталям, различаешь голоса по характеристикам (тембр, высота, манера речи) \
-             и создаёшь последовательную, легко читаемую расшифровку."
+             Ты внимателен к деталям и создаёшь последовательную, легко читаемую расшифровку."
                 .to_string(),
         )
     }
@@ -791,5 +790,19 @@ mod tests {
 
         // Should NOT include context continuity instruction when no previous context
         assert!(!prompt.contains("предыдущем сегменте"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_off_with_context_no_speaker_continuity() {
+        let engine = make_engine(false);
+        let chunk = make_chunk(30.0, 60.0);
+        let context = "Some previous text".to_string();
+        let prompt = engine.build_prompt(&chunk, Some(&context));
+
+        // With diarization OFF, should NOT include speaker instructions even with context
+        assert!(!prompt.contains("предыдущем сегменте"));
+        assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
+        // Context itself should still be included for general continuity
+        assert!(prompt.contains("Some previous text"));
     }
 }
