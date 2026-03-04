@@ -358,7 +358,7 @@ class App {
     });
   }
 
-  updateAccordionSummaries(): void {
+  private updateAccordionSummaries(): void {
     // Split summary
     const maxDur = (document.getElementById('maxDuration') as HTMLInputElement).value;
     const silenceOn = (document.getElementById('silenceDetection') as HTMLInputElement).checked;
@@ -573,14 +573,18 @@ class App {
     }
   }
 
+  private apiKeyStatusTimer: ReturnType<typeof setTimeout> | null = null;
+
   private showApiKeyStatus(message: string, variant: 'success' | 'warning' | 'error'): void {
     const el = document.getElementById('apiKeyStatus')!;
     el.className = `status status-${variant}`;
     el.textContent = message;
     el.style.display = 'flex';
 
-    setTimeout(() => {
+    if (this.apiKeyStatusTimer) clearTimeout(this.apiKeyStatusTimer);
+    this.apiKeyStatusTimer = setTimeout(() => {
       el.style.display = 'none';
+      this.apiKeyStatusTimer = null;
     }, 4000);
   }
 

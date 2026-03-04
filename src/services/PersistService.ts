@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS: PipelineSettings = {
   contextWindow: 500,
 
   outputFormat: 'txt',
-  timecodeFormat: 'mm_ss',
+  timecodeFormat: 'hms',
   includeExtendedInfo: false,
 
   useCache: true,
