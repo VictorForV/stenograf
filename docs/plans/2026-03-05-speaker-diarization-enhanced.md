@@ -81,11 +81,11 @@ documentation and recommended practices.
 
 ### Task 4: Verify acceptance criteria
 
-- [ ] Run full test suite (`cargo test` in src-tauri/)
-- [ ] Run linter (`cargo clippy` in src-tauri/)
-- [ ] Verify: when `speaker_diarization: false`, behavior is unchanged from current
-- [ ] Verify: when `speaker_diarization: true`, prompt contains detailed speaker ID, filler removal, and format instructions
-- [ ] Verify: system_instruction is set only when diarization is enabled
+- [x] Run full test suite (`cargo test` in src-tauri/)
+- [x] Run linter (`cargo clippy` in src-tauri/)
+- [x] Verify: when `speaker_diarization: false`, behavior is unchanged from current
+- [x] Verify: when `speaker_diarization: true`, prompt contains detailed speaker ID, filler removal, and format instructions
+- [x] Verify: system_instruction is set only when diarization is enabled
 
 ### Task 5: Update documentation
 
