@@ -3,69 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Помощник в транскрибировании - Пошаговый конвейер</title>
+  <title>Помощник в транскрибировании</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div class="container">
+
+    <!-- Header -->
     <header>
       <h1>Помощник в транскрибировании</h1>
-      <p class="subtitle">Пошаговый конвейер обработки аудио/видео файлов</p>
-
-      <!-- Общая кнопка полного пайплайна -->
-      <div class="pipeline-master-control">
-        <button class="btn btn-large btn-primary btn-glow" id="runFullPipelineBtn" disabled>
-          <svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="5 3 19 12 5 21 5 3"></polygon>
-          </svg>
-          Запустить полный конвейер транскрибирования
-        </button>
-        <button class="btn btn-large btn-secondary" id="clearStateBtn">
-          <svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="1 4 1 10 7 10"></polyline>
-            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-          </svg>
-          Очистить
-        </button>
-        <p class="pipeline-master-hint">Автоматически выполнит все этапы: деление → транскрибирование → объединение</p>
-      </div>
+      <p class="subtitle">Автоматическая обработка аудио/видео файлов</p>
     </header>
 
-    <div class="pipeline-workspace">
-
-      <!-- API ключ -->
-      <div class="api-section">
-        <label class="form-label" for="apiKeyInput">API ключ Gemini</label>
-        <div class="api-input-group">
-          <input type="password" class="form-input" id="apiKeyInput" placeholder="AIza...">
-          <button class="btn btn-secondary" id="saveApiKeyBtn">Сохранить</button>
-          <button class="btn btn-secondary" id="removeApiKeyBtn">Удалить</button>
-        </div>
-        <div class="status status-warning" id="apiKeyStatus" style="display: none;"></div>
-      </div>
-
-      <!-- РАЗДЕЛ 1: Входной файл -->
-      <div class="pipeline-step" data-step="1">
-        <div class="step-header">
-          <div class="step-number">1</div>
-          <div class="step-title">
-            <h2>Входной файл</h2>
-            <p class="step-description">Выберите аудио или видео файл для обработки</p>
-          </div>
-          <div class="step-status" id="step1Status">
-            <div class="status-indicator status-pending">
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="step-content" id="step1Content">
-        
+    <!-- Block 1: File Input -->
+    <section class="card" id="fileBlock">
+      <div class="card-body">
         <div class="drop-zone" id="fileDropZone">
           <svg class="drop-icon" id="dropIcon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -84,7 +36,7 @@
           <p class="drop-text" id="dropText">Перетащите сюда ваш аудио/видео файл</p>
           <button class="btn btn-primary" id="selectFileBtn">Выбрать файл</button>
         </div>
-        
+
         <div class="file-info" id="fileInfo" style="display: none;">
           <div class="file-info-item">
             <span class="file-info-label">Файл</span>
@@ -102,325 +54,280 @@
 
         <!-- FFmpeg Status -->
         <div id="ffmpegStatus" style="display: none;">
-          <!-- Download Progress -->
           <div class="progress-container" id="ffmpegDownloadProgress" style="display: none;">
             <div class="progress-bar">
               <div class="progress-fill" id="ffmpegProgressFill" style="width: 0%"></div>
             </div>
             <p class="progress-text" id="ffmpegProgressText">Подготовка...</p>
           </div>
-          
-          <!-- Ready Status -->
           <div class="status status-success" id="ffmpegReady" style="display: none;">
             <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
-            <span>FFmpeg скачан и готов к работе</span>
+            <span>FFmpeg готов к работе</span>
           </div>
         </div>
+
+        <button class="btn btn-secondary btn-small" id="clearStateBtn" style="display: none; margin-top: 12px;">
+          <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="1 4 1 10 7 10"></polyline>
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+          </svg>
+          Очистить
+        </button>
+      </div>
+    </section>
+
+    <!-- Block 2: Pipeline Settings -->
+    <section class="card" id="settingsBlock">
+      <div class="card-header">
+        <h2>Настройки</h2>
+      </div>
+      <div class="card-body" style="padding-top: 0;">
+
+        <!-- Accordion: Splitting -->
+        <div class="accordion-section" data-accordion="splitting">
+          <button class="accordion-trigger" type="button">
+            <svg class="accordion-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+            <span class="accordion-title">Деление файла</span>
+            <span class="accordion-summary" id="splitSummary">30 мин, тишина: вкл</span>
+          </button>
+          <div class="accordion-content">
+            <div class="settings-grid">
+              <div class="settings-group">
+                <label class="form-label" for="maxDuration">Максимальная длительность сегмента (минуты)</label>
+                <input type="number" class="form-input" id="maxDuration" value="30" min="1" max="60">
+              </div>
+              <div class="settings-group">
+                <label class="form-checkbox">
+                  <input type="checkbox" id="silenceDetection">
+                  <div class="form-checkbox-label">
+                    <span class="form-checkbox-title">Умное разделение</span>
+                    <span class="form-checkbox-desc">Использовать определение тишины для оптимального разделения</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Accordion: Transcription -->
+        <div class="accordion-section" data-accordion="transcription">
+          <button class="accordion-trigger" type="button">
+            <svg class="accordion-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+            <span class="accordion-title">Транскрипция</span>
+            <span class="accordion-summary" id="transcribeSummary">Flash 2.5, авто</span>
+          </button>
+          <div class="accordion-content">
+            <div class="settings-grid">
+              <div class="settings-group">
+                <label class="form-label" for="transcribeModelSelect">Модель Gemini</label>
+                <select class="form-input" id="transcribeModelSelect">
+                  <option value="gemini-2.5-flash">Gemini 2.5 Flash (рекомендуется)</option>
+                  <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+                  <option value="gemini-2.0-flash-8b">Gemini 2.0 Flash 8B (бесплатно)</option>
+                </select>
+              </div>
+              <div class="settings-group">
+                <label class="form-label" for="transcribeLanguageSelect">Язык</label>
+                <select class="form-input" id="transcribeLanguageSelect">
+                  <option value="auto" selected>Автоопределение</option>
+                  <option value="ru">Русский</option>
+                  <option value="en">Английский</option>
+                  <option value="custom">Другое...</option>
+                </select>
+                <input type="text" class="form-input" id="transcribeLanguageInput" placeholder="Введите код языка" style="display: none; margin-top: 8px;">
+              </div>
+              <div class="settings-group">
+                <label class="form-checkbox">
+                  <input type="checkbox" id="includeTimestamps" checked>
+                  <div class="form-checkbox-label">
+                    <span class="form-checkbox-title">Включать таймкоды</span>
+                    <span class="form-checkbox-desc">Добавлять временные метки в транскрипцию</span>
+                  </div>
+                </label>
+              </div>
+              <div class="settings-group">
+                <label class="form-checkbox">
+                  <input type="checkbox" id="speakerDiarization">
+                  <div class="form-checkbox-label">
+                    <span class="form-checkbox-title">Определять спикеров</span>
+                    <span class="form-checkbox-desc">Различать разных говорящих в записи</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Accordion: Export -->
+        <div class="accordion-section" data-accordion="export">
+          <button class="accordion-trigger" type="button">
+            <svg class="accordion-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+            <span class="accordion-title">Экспорт</span>
+            <span class="accordion-summary" id="exportSummary">.txt, ЧЧ:ММ:СС</span>
+          </button>
+          <div class="accordion-content">
+            <div class="settings-grid">
+              <div class="settings-group">
+                <label class="form-label" for="mergeOutputFormat">Формат вывода</label>
+                <select class="form-select" id="mergeOutputFormat">
+                  <option value="txt">Обычный текст (.txt)</option>
+                  <option value="srt">Субтитры (.srt)</option>
+                  <option value="md">Markdown (.md)</option>
+                </select>
+              </div>
+              <div class="settings-group">
+                <label class="form-label" for="mergeTimecodeFormat">Формат таймкодов</label>
+                <select class="form-select" id="mergeTimecodeFormat">
+                  <option value="hms">ЧЧ:ММ:СС (00:05:30)</option>
+                  <option value="hms_ms">ЧЧ:ММ:СС.МС (00:05:30.500)</option>
+                  <option value="seconds">Секунды (330)</option>
+                  <option value="seconds_ms">Секунды.МС (330.5)</option>
+                </select>
+              </div>
+              <div class="settings-group">
+                <label class="form-checkbox">
+                  <input type="checkbox" id="includeExtendedInfo">
+                  <div class="form-checkbox-label">
+                    <span class="form-checkbox-title">Включить расширенную информацию</span>
+                    <span class="form-checkbox-desc">Добавлять информацию о источнике перед каждым таймкодом</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+            <div class="output-settings" style="margin-top: 16px;">
+              <div class="form-group">
+                <label class="form-label" for="outputPath">Путь для сохранения</label>
+                <div style="display: flex; gap: 8px;">
+                  <input type="text" class="form-input" id="outputPath" placeholder="Выберите папку..." readonly>
+                  <button class="btn btn-secondary" id="selectOutputPathBtn">
+                    <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="form-group" style="margin-top: 12px;">
+                <label class="form-label" for="outputFileName">Имя файла</label>
+                <input type="text" class="form-input" id="outputFileName" placeholder="merged_transcription" value="merged_transcription">
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Block 3: Launch -->
+    <section class="card" id="launchBlock">
+      <div class="card-body">
+        <div class="launch-layout">
+          <div class="launch-start">
+            <button class="btn btn-primary btn-large btn-glow" id="runPipelineBtn" disabled>
+              <svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              Запустить конвейер
+            </button>
+            <p class="launch-hint">Деление, транскрибирование и объединение в один клик</p>
+          </div>
+          <div class="launch-apikey">
+            <label class="form-label" for="apiKeyInput">API ключ Gemini</label>
+            <div class="api-input-group">
+              <input type="password" class="form-input" id="apiKeyInput" placeholder="AIza...">
+              <button class="btn btn-secondary btn-small" id="saveApiKeyBtn">Сохранить</button>
+              <button class="btn btn-secondary btn-small" id="removeApiKeyBtn">Удалить</button>
+            </div>
+            <div class="status status-warning" id="apiKeyStatus" style="display: none;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Execution Area (hidden until pipeline starts) -->
+    <div id="executionArea" style="display: none;">
+
+      <!-- Execution: Splitting -->
+      <div class="exec-card" id="execSplitting">
+        <div class="exec-header">
+          <span class="exec-status-icon"></span>
+          <span class="exec-title">Деление файла</span>
+        </div>
+        <div class="exec-body">
+          <div class="progress-container">
+            <div class="progress-bar">
+              <div class="progress-fill" id="splitProgressFill" style="width: 0%"></div>
+            </div>
+            <p class="progress-text" id="splitProgressText">Ожидание...</p>
+          </div>
+          <div class="exec-results" id="splitResults" style="display: none;"></div>
         </div>
       </div>
 
-      <!-- РАЗДЕЛ 2: Деление файла -->
-      <div class="pipeline-step" data-step="2">
-        <div class="step-header">
-          <div class="step-number">2</div>
-          <div class="step-title">
-            <h2>Деление файла</h2>
-            <p class="step-description">Настройка параметров разделения и создание сегментов</p>
-          </div>
-          <div class="step-status" id="step2Status">
-            <div class="status-indicator status-pending">
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-            </div>
-          </div>
+      <!-- Execution: Transcription -->
+      <div class="exec-card" id="execTranscription">
+        <div class="exec-header">
+          <span class="exec-status-icon"></span>
+          <span class="exec-title">Транскрибирование</span>
         </div>
-
-        <div class="step-content" id="step2Content">
-          <!-- Настройки разделения -->
-          <div class="settings-grid">
-            <div class="settings-group">
-              <label class="form-label">Максимальная длительность сегмента (минуты)</label>
-              <input type="number" class="form-input" id="maxDuration" value="30" min="1" max="60">
+        <div class="exec-body">
+          <div class="progress-container">
+            <div class="progress-bar">
+              <div class="progress-fill" id="transcribeProgressFill" style="width: 0%"></div>
             </div>
-
-            <div class="settings-group">
-              <label class="form-checkbox">
-                <input type="checkbox" id="silenceDetection">
-                <div class="form-checkbox-label">
-                  <span class="form-checkbox-title">Умное разделение</span>
-                  <span class="form-checkbox-desc">Использовать определение тишины для оптимального разделения</span>
-                </div>
-              </label>
-            </div>
+            <p class="progress-text" id="transcribeProgressText">Ожидание...</p>
           </div>
-
-          <!-- Кнопки управления -->
-          <div class="step-actions">
-            <button class="btn btn-primary" id="startSplittingBtn" disabled>
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                <line x1="9" y1="3" x2="9" y2="21"></line>
-                <line x1="15" y1="3" x2="15" y2="21"></line>
-              </svg>
-              Начать разделение
-            </button>
-          </div>
-
-          <!-- Прогресс разделения -->
-          <div class="progress-section" id="splittingProgress" style="display: none;">
-            <div class="progress-container">
-              <div class="progress-bar">
-                <div class="progress-fill" id="splittingProgressFill" style="width: 0%"></div>
-              </div>
-              <p class="progress-text" id="splittingProgressText">Инициализация...</p>
-            </div>
-          </div>
-
-          <!-- Результаты разделения -->
-          <div class="results-section" id="splittingResults" style="display: none;">
-            <h3>Созданные сегменты</h3>
-            <div class="segments-list" id="segmentsList"></div>
-          </div>
+          <div class="segment-progress-list" id="segmentProgressList"></div>
+          <div class="exec-results" id="transcribeResults" style="display: none;"></div>
         </div>
       </div>
 
-      <!-- РАЗДЕЛ 3: Транскрибирование -->
-      <div class="pipeline-step" data-step="3">
-        <div class="step-header">
-          <div class="step-number">3</div>
-          <div class="step-title">
-            <h2>Транскрибирование</h2>
-            <p class="step-description">Преобразование аудио сегментов в текст</p>
-          </div>
-          <div class="step-status" id="step3Status">
-            <div class="status-indicator status-pending">
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-            </div>
-          </div>
+      <!-- Execution: Merging -->
+      <div class="exec-card" id="execMerging">
+        <div class="exec-header">
+          <span class="exec-status-icon"></span>
+          <span class="exec-title">Объединение и экспорт</span>
         </div>
-
-        <div class="step-content" id="step3Content">
-          <!-- Настройки транскрибирования -->
-          <div class="settings-grid">
-            <div class="settings-group">
-              <label class="form-label" for="transcribeModelSelect">Модель Gemini</label>
-              <select class="form-input" id="transcribeModelSelect">
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash (рекомендуется)</option>
-                <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
-                <option value="gemini-2.0-flash-8b">Gemini 2.0 Flash 8B (бесплатно)</option>
-              </select>
+        <div class="exec-body">
+          <div class="progress-container">
+            <div class="progress-bar">
+              <div class="progress-fill" id="mergeProgressFill" style="width: 0%"></div>
             </div>
-
-            <div class="settings-group">
-              <label class="form-label" for="transcribeLanguageSelect">Язык</label>
-              <select class="form-input" id="transcribeLanguageSelect">
-                <option value="auto" selected>Автоопределение</option>
-                <option value="ru">Русский</option>
-                <option value="en">Английский</option>
-                <option value="custom">Другое...</option>
-              </select>
-              <input type="text" class="form-input" id="transcribeLanguageInput" placeholder="Введите код языка" style="display: none;">
-            </div>
-
-            <div class="settings-group">
-              <label class="form-checkbox">
-                <input type="checkbox" id="includeTimestamps" checked>
-                <div class="form-checkbox-label">
-                  <span class="form-checkbox-title">Включать таймкоды</span>
-                  <span class="form-checkbox-desc">Добавлять временные метки в транскрипцию</span>
-                </div>
-              </label>
-            </div>
-
-            <div class="settings-group">
-              <label class="form-checkbox">
-                <input type="checkbox" id="speakerDiarization">
-                <div class="form-checkbox-label">
-                  <span class="form-checkbox-title">Определять спикеров</span>
-                  <span class="form-checkbox-desc">Различать разных говорящих в записи</span>
-                </div>
-              </label>
-            </div>
+            <p class="progress-text" id="mergeProgressText">Ожидание...</p>
           </div>
-
-          <!-- Список сегментов -->
-          <div class="segments-section" id="transcribeSegments" style="display: none;">
-            <h3>Сегменты для транскрибирования</h3>
-            <div class="segments-grid" id="transcribeSegmentsList"></div>
-          </div>
-
-          <!-- Кнопки управления -->
-          <div class="step-actions">
-            <button class="btn btn-primary" id="transcribeAllBtn" disabled>
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-              </svg>
-              Транскрибировать все
-            </button>
-            <button class="btn btn-secondary" id="transcribeSelectedBtn" disabled>
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-                <polyline points="22 4 12 14.01 9 11.01"></polyline>
-              </svg>
-              Транскрибировать выбранные
-            </button>
-          </div>
-
-          <!-- Прогресс транскрибирования -->
-          <div class="progress-section" id="transcribeProgress" style="display: none;">
-            <div class="progress-container">
-              <div class="progress-bar">
-                <div class="progress-fill" id="transcribeProgressFill" style="width: 0%"></div>
-              </div>
-              <p class="progress-text" id="transcribeProgressText">Подготовка...</p>
-            </div>
-            <div class="current-segment" id="currentSegmentInfo"></div>
-          </div>
-
-          <!-- Результаты транскрибирования -->
-          <div class="results-section" id="transcribeResults" style="display: none;">
-            <h3>Результаты транскрибирования</h3>
-            <div class="transcription-list" id="transcriptionList"></div>
-          </div>
+          <div class="exec-results" id="mergeResults" style="display: none;"></div>
         </div>
       </div>
 
-      <!-- РАЗДЕЛ 4: Объединение транскрипций -->
-      <div class="pipeline-step" data-step="4">
-        <div class="step-header">
-          <div class="step-number">4</div>
-          <div class="step-title">
-            <h2>Объединение транскрипций</h2>
-            <p class="step-description">Сборка итогового текста и экспорт результата</p>
-          </div>
-          <div class="step-status" id="step4Status">
-            <div class="status-indicator status-pending">
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-              <div class="petal"></div>
-            </div>
-          </div>
+    </div>
+
+    <!-- Sticky Footer (hidden via transform) -->
+    <div class="pipeline-footer" id="pipelineFooter">
+      <div class="footer-stages">
+        <div class="footer-stage" id="footerSplitting">
+          <div class="footer-dot"></div>
+          <div class="footer-label">Деление</div>
         </div>
-
-        <div class="step-content" id="step4Content">
-          <!-- Настройки объединения -->
-          <div class="settings-grid">
-            <div class="settings-group">
-              <label class="form-label">Формат вывода</label>
-              <select class="form-select" id="mergeOutputFormat">
-                <option value="txt">Обычный текст (.txt)</option>
-                <option value="srt">Субтитры (.srt)</option>
-                <option value="md">Markdown (.md)</option>
-              </select>
-            </div>
-
-            <div class="settings-group">
-              <label class="form-label">Формат таймкодов</label>
-              <select class="form-select" id="mergeTimecodeFormat">
-                <option value="hms">ЧЧ:ММ:СС (00:05:30)</option>
-                <option value="hms_ms">ЧЧ:ММ:СС.МС (00:05:30.500)</option>
-                <option value="seconds">Секунды (330)</option>
-                <option value="seconds_ms">Секунды.МС (330.5)</option>
-                <option value="custom">Пользовательский формат</option>
-              </select>
-            </div>
-
-            <div class="settings-group" id="customTimecodeGroup" style="display: none;">
-              <label class="form-label">Пользовательский формат</label>
-              <input type="text" class="form-input" id="customTimecodeFormat" placeholder="HH:MM:SS">
-              <small style="color: var(--text-muted); font-size: 0.85rem; margin-top: 4px; display: block;">
-                Используйте: HH=часы, MM=минуты, SS=секунды, MS=миллисекунды
-              </small>
-            </div>
-
-            <div class="settings-group">
-              <label class="form-checkbox">
-                <input type="checkbox" id="includeExtendedInfo">
-                <div class="form-checkbox-label">
-                  <span class="form-checkbox-title">Включить расширенную информацию</span>
-                  <span class="form-checkbox-desc">Добавлять информацию о источнике перед каждым таймкодом</span>
-                </div>
-              </label>
-            </div>
-          </div>
-
-          <!-- Доступные транскрипции -->
-          <div class="available-transcriptions" id="availableTranscriptions" style="display: none;">
-            <h3>Доступные транскрипции</h3>
-            <div class="transcription-grid" id="availableTranscriptionsList"></div>
-          </div>
-
-          <!-- Путь сохранения -->
-          <div class="output-settings">
-            <div class="form-group">
-              <label class="form-label">Путь для сохранения</label>
-              <div style="display: flex; gap: 8px;">
-                <input type="text" class="form-input" id="outputPath" placeholder="Выберите папку..." readonly>
-                <button class="btn btn-secondary" id="selectOutputPathBtn">
-                  <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            <div class="form-group">
-              <label class="form-label">Имя файла</label>
-              <input type="text" class="form-input" id="outputFileName" placeholder="merged_transcription" value="merged_transcription">
-            </div>
-          </div>
-
-          <!-- Кнопки управления -->
-          <div class="step-actions">
-            <button class="btn btn-primary" id="mergeBtn" disabled>
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="16 18 22 12 16 6"></polyline>
-                <polyline points="8 6 2 12 8 18"></polyline>
-              </svg>
-              Объединить и экспортировать
-            </button>
-            <button class="btn btn-secondary" id="previewBtn" disabled>
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                <circle cx="12" cy="12" r="3"></circle>
-              </svg>
-              Предпросмотр
-            </button>
-          </div>
-
-          <!-- Прогресс объединения -->
-          <div class="progress-section" id="mergeProgress" style="display: none;">
-            <div class="progress-container">
-              <div class="progress-bar">
-                <div class="progress-fill" id="mergeProgressFill" style="width: 0%"></div>
-              </div>
-              <p class="progress-text" id="mergeProgressText">Объединение транскрипций...</p>
-            </div>
-          </div>
-
-          <!-- Результат объединения -->
-          <div class="results-section" id="mergeResults" style="display: none;">
-            <h3>Результат объединения</h3>
-            <div class="merge-result-info" id="mergeResultInfo"></div>
-          </div>
+        <div class="footer-connector" id="connectorSplitTranscribe"></div>
+        <div class="footer-stage" id="footerTranscription">
+          <div class="footer-dot"></div>
+          <div class="footer-label">Транскрипция</div>
+        </div>
+        <div class="footer-connector" id="connectorTranscribeMerge"></div>
+        <div class="footer-stage" id="footerMerging">
+          <div class="footer-dot"></div>
+          <div class="footer-label">Экспорт</div>
         </div>
       </div>
     </div>
+
   </div>
 
   <script type="module" src="/main.ts"></script>
