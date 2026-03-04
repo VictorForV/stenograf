@@ -28,7 +28,7 @@
 
 ## Системные требования
 
-- Windows 10 или новее / macOS 10.15 или новее
+- Windows 10 или новее / macOS 10.15 или новее / Linux (Ubuntu 22.04+, Fedora 38+)
 - Не менее 200 МБ свободного места на диске
 - 4 ГБ оперативной памяти (рекомендуется 8 ГБ)
 
@@ -99,6 +99,7 @@ npm run tauri:build
 ### Расположение FFmpeg
 - **Windows**: `%APPDATA%/TranscriptionAssistant/ffmpeg/`
 - **macOS**: `~/Library/Application Support/TranscriptionAssistant/ffmpeg/`
+- **Linux**: `~/.local/share/TranscriptionAssistant/ffmpeg/`
 
 ## Технические детали
 

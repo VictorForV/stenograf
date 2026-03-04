@@ -145,6 +145,6 @@ Fix FFmpeg cross-platform issues, replace blocking sync I/O with async, clean up
 
 ### Task 11: Update documentation
 
-- [ ] Update README.md if user-facing changes
-- [ ] Update CLAUDE.md if internal patterns changed
-- [ ] Move this plan to `docs/plans/completed/`
+- [x] Update README.md if user-facing changes
+- [x] Update CLAUDE.md if internal patterns changed
+- [x] Move this plan to `docs/plans/completed/`
