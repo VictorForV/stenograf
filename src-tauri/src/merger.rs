@@ -254,18 +254,13 @@ impl TranscriptionMerger {
                 if let Some(captures) = regex.captures(line) {
                     let parsed_time = match captures.len() {
                         2 => {
-                            // Single number (seconds or MM:SS without hours)
-                            if let Ok(seconds) = captures.get(1).unwrap().as_str().parse::<f64>() {
-                                if seconds < 3600.0 {
-                                    // If less than 3600, treat as seconds
-                                    seconds
-                                } else {
-                                    // If larger, might be MM:SS format (first capture is minutes)
-                                    current_time
-                                }
-                            } else {
-                                current_time
-                            }
+                            // Bracketed seconds format [N] — any value is valid
+                            captures
+                                .get(1)
+                                .unwrap()
+                                .as_str()
+                                .parse::<f64>()
+                                .unwrap_or(current_time)
                         }
                         3 => {
                             // MM:SS format
@@ -422,8 +417,11 @@ impl TranscriptionMerger {
         }
 
         // Sort by start time
-        all_segments
-            .sort_by(|a, b| a.start_time.partial_cmp(&b.start_time).unwrap_or(std::cmp::Ordering::Equal));
+        all_segments.sort_by(|a, b| {
+            a.start_time
+                .partial_cmp(&b.start_time)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         match self.merge_options.output_format {
             FileFormat::Srt => self.format_as_srt(&all_segments),
@@ -675,7 +673,8 @@ mod tests {
             FileFormat::Markdown
         );
         assert_eq!(
-            m.detect_format(Path::new("file.txt"), "plain text").unwrap(),
+            m.detect_format(Path::new("file.txt"), "plain text")
+                .unwrap(),
             FileFormat::Txt
         );
     }
@@ -694,7 +693,8 @@ mod tests {
     fn test_detect_format_fallback_markdown() {
         let m = default_merger();
         assert_eq!(
-            m.detect_format(Path::new("file"), "# Heading\nContent").unwrap(),
+            m.detect_format(Path::new("file"), "# Heading\nContent")
+                .unwrap(),
             FileFormat::Markdown
         );
     }
@@ -703,7 +703,8 @@ mod tests {
     fn test_detect_format_fallback_txt() {
         let m = default_merger();
         assert_eq!(
-            m.detect_format(Path::new("file"), "Just some text").unwrap(),
+            m.detect_format(Path::new("file"), "Just some text")
+                .unwrap(),
             FileFormat::Txt
         );
     }
@@ -771,6 +772,20 @@ mod tests {
         assert!((segments[1].start_time - 30.0).abs() < 0.001);
         assert_eq!(segments[2].text, "Conclusion");
         assert!((segments[2].start_time - 60.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_parse_txt_bracketed_seconds_at_or_above_one_hour() {
+        let m = default_merger();
+        let content = "[0] Intro\n[3600] Chapter 2\n[7200] Outro\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0].text, "Intro");
+        assert!((segments[0].start_time - 0.0).abs() < 0.001);
+        assert_eq!(segments[1].text, "Chapter 2");
+        assert!((segments[1].start_time - 3600.0).abs() < 0.001);
+        assert_eq!(segments[2].text, "Outro");
+        assert!((segments[2].start_time - 7200.0).abs() < 0.001);
     }
 
     #[test]
