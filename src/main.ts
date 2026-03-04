@@ -102,6 +102,7 @@ class App {
   private listen: TauriListen;
   private persist: PersistService;
   private saveTimer: number | null = null;
+  private unlisteners: Array<() => void> = [];
 
   private state: AppState = {
     selectedFile: null,
@@ -807,8 +808,12 @@ class App {
   // ---- Events -----------------------------------------------------------
 
   private async listenForEvents(): Promise<void> {
+    // Clean up any existing listeners (e.g. during HMR)
+    for (const unlisten of this.unlisteners) unlisten();
+    this.unlisteners = [];
+
     // Pipeline stage events
-    await this.listen<PipelineStageEvent>('pipeline-stage', (event) => {
+    this.unlisteners.push(await this.listen<PipelineStageEvent>('pipeline-stage', (event) => {
       const data = event.payload;
       const stage = data.stage as PipelineStage;
       const status = data.status as StageStatus;
@@ -822,18 +827,18 @@ class App {
       } else if (stage === 'merging') {
         document.getElementById('mergeProgressText')!.textContent = data.message;
       }
-    });
+    }));
 
     // Per-segment transcription progress
-    await this.listen<TranscriptionSegmentEvent>(
+    this.unlisteners.push(await this.listen<TranscriptionSegmentEvent>(
       'transcription-segment-progress',
       (event) => {
         this.updateSegmentProgress(event.payload);
       },
-    );
+    ));
 
     // Generic processing progress (used for splitting progress bar)
-    await this.listen<ProcessingProgress>('processing-progress', (event) => {
+    this.unlisteners.push(await this.listen<ProcessingProgress>('processing-progress', (event) => {
       const { progress, message } = event.payload;
       const lowerMsg = message.toLowerCase();
       const isTranscribing =
@@ -848,10 +853,10 @@ class App {
           `${Math.min(100, progress)}%`;
         document.getElementById('splitProgressText')!.textContent = message;
       }
-    });
+    }));
 
     // FFmpeg download progress
-    await this.listen<ProcessingProgress>('ffmpeg-download-progress', (event) => {
+    this.unlisteners.push(await this.listen<ProcessingProgress>('ffmpeg-download-progress', (event) => {
       const { progress, message } = event.payload;
       const statusContainer = document.getElementById('ffmpegStatus')!;
       const progressContainer = document.getElementById('ffmpegDownloadProgress')!;
@@ -872,7 +877,7 @@ class App {
           readyStatus.style.display = 'flex';
         }, 1000);
       }
-    });
+    }));
   }
 
   // ---- Stage Management -------------------------------------------------
