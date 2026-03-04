@@ -213,19 +213,34 @@ impl TranscriptionMerger {
     fn parse_txt(&self, content: &str, filename: &str) -> Result<Vec<TranscriptionSegment>> {
         let mut segments = Vec::new();
 
-        // Multiple regex patterns for different timecode formats
+        // Pattern indices (used for dispatch):
+        // 0: Gemini [MM:SS:ddd] (3-digit ms suffix) — unambiguous
+        // 1: Gemini [MM:SS:d] (1-digit ms suffix) — unambiguous
+        // 2: Gemini [MM:SS:dd] where dd >= 60 — unambiguous
+        // 3: [HH:MM:SS.mmm] or [HH:MM:SS] — legacy bracketed
+        // 4: [MM:SS] — bracketed minutes:seconds
+        // 5: HH:MM:SS.mmm — unbracketed
+        // 6: MM:SS — unbracketed
+        // 7: Whisper [HH:MM:SS.mmm --> HH:MM:SS.mmm]
+        // 8: [N] — bracketed raw seconds
         let patterns = [
-            // [HH:MM:SS.mmm] format - full precision with brackets
+            // 0: Gemini colon-ms with 3-digit suffix
+            r"\[(\d{1,2}):(\d{2}):(\d{3})\]",
+            // 1: Gemini colon-ms with 1-digit suffix
+            r"\[(\d{1,2}):(\d{2}):(\d)\]",
+            // 2: Gemini colon-ms with 2-digit suffix >= 60
+            r"\[(\d{1,2}):(\d{2}):(6\d|7\d|8\d|9\d)\]",
+            // 3: [HH:MM:SS.mmm] or [HH:MM:SS] format — legacy bracketed
             r"\[(\d{1,2}):(\d{2}):(\d{2})(?:[\.,](\d{1,3}))?\]",
-            // [MM:SS] format - minutes:seconds with brackets
+            // 4: [MM:SS] format
             r"\[(\d{1,2}):(\d{2})\]",
-            // HH:MM:SS.mmm format - full precision without brackets
+            // 5: HH:MM:SS.mmm — unbracketed
             r"^(\d{1,2}):(\d{2}):(\d{2})(?:[\.,](\d{1,3}))?(?:\s|$)",
-            // MM:SS format - minutes:seconds without brackets
+            // 6: MM:SS — unbracketed
             r"^(\d{1,2}):(\d{2})(?:\s|$)",
-            // Whisper format: [HH:MM:SS.mmm --> HH:MM:SS.mmm] (extract start time)
+            // 7: Whisper range
             r"\[(\d{1,2}):(\d{2}):(\d{2})(?:[\.,](\d{1,3}))?\s*-->\s*\d{1,2}:\d{2}:\d{2}(?:[\.,]\d{1,3})?\]",
-            // Simple seconds format: [123] (brackets required to avoid matching bare numbers in text)
+            // 8: [N] — raw seconds
             r"^\[(\d+)\]",
         ];
 
@@ -250,38 +265,26 @@ impl TranscriptionMerger {
             let mut found_timestamp = false;
 
             // Try each regex pattern
-            for regex in &regexes {
+            for (pattern_idx, regex) in regexes.iter().enumerate() {
                 if let Some(captures) = regex.captures(line) {
-                    let parsed_time = match captures.len() {
-                        2 => {
-                            // Bracketed seconds format [N] — any value is valid
-                            captures
-                                .get(1)
-                                .unwrap()
-                                .as_str()
-                                .parse::<f64>()
-                                .unwrap_or(current_time)
-                        }
-                        3 => {
-                            // MM:SS format
+                    let parsed_time = match pattern_idx {
+                        0 | 1 | 2 => {
+                            // Gemini colon-ms: [MM:SS:ms] — unambiguous forms only
                             let minutes: f64 =
                                 captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
                             let seconds: f64 =
                                 captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
-                            minutes * 60.0 + seconds
+                            let ms_str = captures.get(3).unwrap().as_str();
+                            let ms: f64 = match ms_str.len() {
+                                1 => ms_str.parse::<f64>().unwrap_or(0.0) * 100.0, // "0" -> 000
+                                2 => ms_str.parse::<f64>().unwrap_or(0.0) * 10.0,  // "60" -> 600
+                                3 => ms_str.parse::<f64>().unwrap_or(0.0),          // "600" -> 600
+                                _ => 0.0,
+                            };
+                            minutes * 60.0 + seconds + ms / 1000.0
                         }
-                        4 => {
-                            // HH:MM:SS format
-                            let hours: f64 =
-                                captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
-                            let minutes: f64 =
-                                captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
-                            let seconds: f64 =
-                                captures.get(3).unwrap().as_str().parse().unwrap_or(0.0);
-                            hours * 3600.0 + minutes * 60.0 + seconds
-                        }
-                        5 => {
-                            // HH:MM:SS.mmm format with milliseconds
+                        3 | 5 | 7 => {
+                            // [HH:MM:SS.mmm] / HH:MM:SS.mmm / Whisper range
                             let hours: f64 =
                                 captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
                             let minutes: f64 =
@@ -290,10 +293,27 @@ impl TranscriptionMerger {
                                 captures.get(3).unwrap().as_str().parse().unwrap_or(0.0);
                             let millis: f64 = captures
                                 .get(4)
-                                .map(|m| m.as_str().parse().unwrap_or(0.0))
+                                .and_then(|m| m.as_str().parse().ok())
                                 .unwrap_or(0.0)
                                 / 1000.0;
                             hours * 3600.0 + minutes * 60.0 + seconds + millis
+                        }
+                        4 | 6 => {
+                            // [MM:SS] / MM:SS
+                            let minutes: f64 =
+                                captures.get(1).unwrap().as_str().parse().unwrap_or(0.0);
+                            let seconds: f64 =
+                                captures.get(2).unwrap().as_str().parse().unwrap_or(0.0);
+                            minutes * 60.0 + seconds
+                        }
+                        8 => {
+                            // [N] — raw seconds
+                            captures
+                                .get(1)
+                                .unwrap()
+                                .as_str()
+                                .parse::<f64>()
+                                .unwrap_or(current_time)
                         }
                         _ => current_time,
                     };
@@ -871,5 +891,43 @@ mod tests {
         let m = default_merger();
         assert_eq!(m.get_file_count(), 0);
         assert_eq!(m.get_total_segments(), 0);
+    }
+
+    // --- Gemini colon-ms timestamp formats ---
+    #[test]
+    fn test_parse_txt_gemini_colon_ms_3digit() {
+        let m = default_merger();
+        let content = "[01:12:600] Привет\n[02:30:100] Мир\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 2);
+        assert!((segments[0].start_time - 72.6).abs() < 0.1, "got {}", segments[0].start_time);
+        assert!((segments[1].start_time - 150.1).abs() < 0.1, "got {}", segments[1].start_time);
+    }
+
+    #[test]
+    fn test_parse_txt_gemini_colon_ms_1digit() {
+        let m = default_merger();
+        let content = "[01:42:0] Текст\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 1);
+        assert!((segments[0].start_time - 102.0).abs() < 0.1, "got {}", segments[0].start_time);
+    }
+
+    #[test]
+    fn test_parse_txt_gemini_colon_ms_2digit_above_59() {
+        let m = default_merger();
+        let content = "[00:03:60] Текст\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 1);
+        assert!((segments[0].start_time - 3.6).abs() < 0.1, "got {}", segments[0].start_time);
+    }
+
+    #[test]
+    fn test_parse_txt_bracketed_hh_mm_ss_still_means_hh_mm_ss() {
+        let m = default_merger();
+        let content = "[00:00:05] Hello\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 1);
+        assert!((segments[0].start_time - 5.0).abs() < 0.001, "got {}", segments[0].start_time);
     }
 }
