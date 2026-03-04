@@ -11,7 +11,7 @@ edition = "2021"
 tauri-build = { version = "1.5", features = [] }
 
 [dependencies]
-tauri = { version = "1.5", features = [ "shell-open", "dialog-open", "dialog-message", "dialog-confirm", "dialog-ask", "dialog-save", "path-all"] }
+tauri = { version = "1.5", features = [ "shell-open", "dialog-open", "dialog-message", "dialog-confirm", "dialog-ask", "dialog-save", "path-all"], optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1", features = ["full"] }
@@ -55,5 +55,6 @@ tokio-test = "0.4"
 tempfile = "3.8"
 
 [features]
-default = ["custom-protocol"]
-custom-protocol = ["tauri/custom-protocol"]
+default = ["tauri-app"]
+tauri-app = ["dep:tauri"]
+custom-protocol = ["tauri-app", "tauri/custom-protocol"]
