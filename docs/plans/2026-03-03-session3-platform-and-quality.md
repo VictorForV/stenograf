@@ -122,9 +122,9 @@ Fix FFmpeg cross-platform issues, replace blocking sync I/O with async, clean up
 - Modify: `src-tauri/deny.toml`
 - Modify: `src-tauri/Cargo.toml` (if wildcard deps found)
 
-- [ ] Change `wildcards = "allow"` to `wildcards = "deny"` in `deny.toml`
-- [ ] Run `cd src-tauri && cargo deny check bans` — if any wildcard deps are flagged, fix them in `Cargo.toml` with explicit version ranges
-- [ ] Commit changes
+- [x] Change `wildcards = "allow"` to `wildcards = "deny"` in `deny.toml`
+- [x] Run `cd src-tauri && cargo deny check bans` — if any wildcard deps are flagged, fix them in `Cargo.toml` with explicit version ranges
+- [x] Commit changes
 
 ### Task 9: Fix Tauri v1/v2 dependency mismatch — remove unused plugin-store
 
