@@ -110,11 +110,11 @@ Fix FFmpeg cross-platform issues, replace blocking sync I/O with async, clean up
 - Modify: `.github/workflows/build.yml`
 - Modify: `.github/workflows/security.yml`
 
-- [ ] Add PR and main branch triggers to `build.yml`: add `branches: [ main ]` under `push` and add `pull_request: branches: [ main ]`
-- [ ] Update ubuntu runner from `ubuntu-20.04` (EOL) to `ubuntu-22.04`
-- [ ] Add conditional build: `npm run tauri:build` for non-tag builds, keep `tauri-apps/tauri-action@v0` with `if: startsWith(github.ref, 'refs/tags/')` for releases only
-- [ ] In `security.yml`: remove `|| echo "..."` from `cargo audit` and `cargo deny check` commands so failures are not silently swallowed
-- [ ] Commit changes
+- [x] Add PR and main branch triggers to `build.yml`: add `branches: [ main ]` under `push` and add `pull_request: branches: [ main ]`
+- [x] Update ubuntu runner from `ubuntu-20.04` (EOL) to `ubuntu-22.04`
+- [x] Add conditional build: `npm run tauri:build` for non-tag builds, keep `tauri-apps/tauri-action@v0` with `if: startsWith(github.ref, 'refs/tags/')` for releases only
+- [x] In `security.yml`: remove `|| echo "..."` from `cargo audit` and `cargo deny check` commands so failures are not silently swallowed
+- [x] Commit changes
 
 ### Task 8: Fix `deny.toml` — deny wildcards
 
