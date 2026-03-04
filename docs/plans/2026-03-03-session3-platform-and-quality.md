@@ -69,11 +69,11 @@ Fix FFmpeg cross-platform issues, replace blocking sync I/O with async, clean up
 **Files:**
 - Modify: `src-tauri/src/ffmpeg.rs`
 
-- [ ] In `get_file_info`, replace the ffprobe-style command with `ffmpeg -i <file> -hide_banner` (no output format)
-- [ ] Parse duration from stderr (ffmpeg -i exits with code 1 but prints metadata including Duration to stderr — this is expected)
-- [ ] Verify it compiles: `cd src-tauri && cargo check`
-- [ ] Run tests: `cd src-tauri && cargo test`
-- [ ] Commit changes
+- [x] In `get_file_info`, replace the ffprobe-style command with `ffmpeg -i <file> -hide_banner` (no output format)
+- [x] Parse duration from stderr (ffmpeg -i exits with code 1 but prints metadata including Duration to stderr — this is expected)
+- [x] Verify it compiles: `cd src-tauri && cargo check`
+- [x] Run tests: `cd src-tauri && cargo test`
+- [x] Commit changes
 
 ### Task 5: Remove dead code — `GeminiAuth`, `KeyringManager`, `TempFileCleanup`
 

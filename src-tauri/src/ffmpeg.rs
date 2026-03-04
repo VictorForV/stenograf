@@ -358,24 +358,9 @@ impl FFmpegManager {
         println!("FFmpeg stdout: {}", stdout_str);
 
         // Parse duration from the Duration line in either output
-        let duration = if let Some(duration_line) = combined_output
-            .lines()
-            .find(|line| line.trim().starts_with("Duration:"))
-        {
-            println!("Found duration line: {}", duration_line);
-            if let Some(duration_part) = duration_line.split("Duration:").nth(1) {
-                if let Some(time_part) = duration_part.split(',').next() {
-                    let parsed = parse_duration_string(time_part.trim()).unwrap_or(0.0);
-                    println!("Parsed duration: {} seconds", parsed);
-                    parsed
-                } else {
-                    println!("Could not split time part");
-                    0.0
-                }
-            } else {
-                println!("Could not split duration part");
-                0.0
-            }
+        let duration = if let Some(d) = parse_duration_from_output(&combined_output) {
+            println!("Parsed duration: {} seconds", d);
+            d
         } else {
             println!("No Duration line found in output");
             // Try alternative approach: run FFmpeg with -hide_banner for cleaner output
@@ -415,6 +400,15 @@ impl FFmpegManager {
 
         Ok(0.0)
     }
+}
+
+fn parse_duration_from_output(output: &str) -> Option<f64> {
+    let duration_line = output
+        .lines()
+        .find(|line| line.trim().starts_with("Duration:"))?;
+    let duration_part = duration_line.split("Duration:").nth(1)?;
+    let time_part = duration_part.split(',').next()?.trim();
+    parse_duration_string(time_part).ok()
 }
 
 fn parse_duration_string(duration_str: &str) -> Result<f64> {
@@ -491,4 +485,71 @@ fn format_bytes(bytes: u64) -> String {
     }
 
     format!("{:.1} {}", size, UNITS[unit_index])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_duration_string_valid() {
+        assert!((parse_duration_string("01:23:45.67").unwrap() - 5025.67).abs() < 0.01);
+        assert!((parse_duration_string("00:00:00.00").unwrap() - 0.0).abs() < 0.01);
+        assert!((parse_duration_string("00:01:30.50").unwrap() - 90.5).abs() < 0.01);
+        assert!((parse_duration_string("02:00:00.00").unwrap() - 7200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_parse_duration_string_invalid() {
+        assert!(parse_duration_string("invalid").is_err());
+        assert!(parse_duration_string("00:00").is_err());
+        assert!(parse_duration_string("").is_err());
+    }
+
+    #[test]
+    fn test_parse_duration_from_output_typical_ffmpeg_stderr() {
+        let output = "\
+Input #0, mp3, from '/tmp/test.mp3':
+  Metadata:
+    encoder         : Lavf58.29.100
+  Duration: 00:03:45.21, start: 0.025057, bitrate: 128 kb/s
+  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 128 kb/s";
+        let duration = parse_duration_from_output(output).unwrap();
+        assert!((duration - 225.21).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_parse_duration_from_output_no_duration_line() {
+        let output = "ffmpeg version 6.0\nsome other output\n";
+        assert!(parse_duration_from_output(output).is_none());
+    }
+
+    #[test]
+    fn test_parse_duration_from_output_duration_with_n_a() {
+        // Some streams show N/A duration — make sure we handle it gracefully
+        let output = "  Duration: N/A, bitrate: N/A";
+        assert!(parse_duration_from_output(output).is_none());
+    }
+
+    #[test]
+    fn test_format_duration_with_hours() {
+        assert_eq!(format_duration(3661.0), "1:01:01");
+        assert_eq!(format_duration(7200.0), "2:00:00");
+    }
+
+    #[test]
+    fn test_format_duration_without_hours() {
+        assert_eq!(format_duration(90.0), "1:30");
+        assert_eq!(format_duration(0.0), "0:00");
+        assert_eq!(format_duration(59.0), "0:59");
+    }
+
+    #[test]
+    fn test_format_bytes() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512.0 B");
+        assert_eq!(format_bytes(1024), "1.0 KB");
+        assert_eq!(format_bytes(1048576), "1.0 MB");
+        assert_eq!(format_bytes(1073741824), "1.0 GB");
+    }
 }
