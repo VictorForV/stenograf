@@ -225,8 +225,8 @@ impl TranscriptionMerger {
             r"^(\d{1,2}):(\d{2})(?:\s|$)",
             // Whisper format: [HH:MM:SS.mmm --> HH:MM:SS.mmm] (extract start time)
             r"\[(\d{1,2}):(\d{2}):(\d{2})(?:[\.,](\d{1,3}))?\s*-->\s*\d{1,2}:\d{2}:\d{2}(?:[\.,]\d{1,3})?\]",
-            // Simple seconds format: [123] or 123
-            r"\[?(\d+)\]?",
+            // Simple seconds format: [123] (brackets required to avoid matching bare numbers in text)
+            r"^\[(\d+)\]",
         ];
 
         let regexes: Vec<Regex> = patterns
@@ -746,6 +746,31 @@ mod tests {
         let segments = m.parse_txt(content, "test.txt").unwrap();
         assert!(!segments.is_empty());
         assert!(segments[0].text.contains("Just a plain sentence"));
+    }
+
+    #[test]
+    fn test_parse_txt_plain_with_numbers_not_stripped() {
+        let m = default_merger();
+        let content = "He bought 5 apples and 10 oranges.";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 1);
+        // Numbers in plain text must NOT be stripped or treated as timestamps
+        assert!(segments[0].text.contains("5 apples"));
+        assert!(segments[0].text.contains("10 oranges"));
+    }
+
+    #[test]
+    fn test_parse_txt_bracketed_seconds_format() {
+        let m = default_merger();
+        let content = "[0] Introduction\n[30] Main topic\n[60] Conclusion\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0].text, "Introduction");
+        assert!((segments[0].start_time - 0.0).abs() < 0.001);
+        assert_eq!(segments[1].text, "Main topic");
+        assert!((segments[1].start_time - 30.0).abs() < 0.001);
+        assert_eq!(segments[2].text, "Conclusion");
+        assert!((segments[2].start_time - 60.0).abs() < 0.001);
     }
 
     #[test]
