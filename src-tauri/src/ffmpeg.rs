@@ -251,13 +251,26 @@ impl FFmpegManager {
     }
 
     async fn extract_ffmpeg(&self, archive_path: &Path) -> Result<()> {
+        let archive_path = archive_path.to_owned();
+        let ffmpeg_path = self.ffmpeg_path.clone();
+
+        tokio::task::spawn_blocking(move || {
+            Self::extract_ffmpeg_blocking(&archive_path, &ffmpeg_path)
+        })
+        .await
+        .map_err(|e| anyhow!("Extract task failed: {}", e))?
+    }
+
+    fn extract_ffmpeg_blocking(archive_path: &Path, ffmpeg_path: &Path) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
             use std::io::BufReader;
             use tar::Archive;
             use xz2::read::XzDecoder;
 
-            let ffmpeg_dir = archive_path.parent().unwrap();
+            let ffmpeg_dir = archive_path
+                .parent()
+                .ok_or_else(|| anyhow!("Archive path has no parent directory"))?;
             let file = std::fs::File::open(archive_path)?;
             let decoder = XzDecoder::new(BufReader::new(file));
             let mut archive = Archive::new(decoder);
@@ -296,7 +309,7 @@ impl FFmpegManager {
                 if file_path.file_name().unwrap_or_default() == "ffmpeg"
                     || file_path.file_name().unwrap_or_default() == "ffmpeg.exe"
                 {
-                    let target_path = &self.ffmpeg_path;
+                    let target_path = ffmpeg_path;
                     let mut target_file = std::fs::File::create(target_path)?;
                     std::io::copy(&mut file, &mut target_file)?;
 
@@ -354,9 +367,10 @@ impl FFmpegManager {
         } else {
             println!("No Duration line found in output");
             // Try alternative approach: run FFmpeg with -hide_banner for cleaner output
-            self.get_file_info_alternative(file_path)
-                .await
-                .unwrap_or(0.0)
+            match self.get_file_info_alternative(file_path).await {
+                Ok(d) if d > 0.0 => d,
+                _ => return Err(anyhow!("Could not determine file duration")),
+            }
         };
 
         Ok((format_duration(duration), duration))
@@ -377,7 +391,8 @@ impl FFmpegManager {
         let stderr_str = String::from_utf8_lossy(&output.stderr);
         println!("Alternative FFmpeg output: {}", stderr_str);
 
-        Ok(parse_duration_from_output(&stderr_str).unwrap_or(0.0))
+        parse_duration_from_output(&stderr_str)
+            .ok_or_else(|| anyhow!("Could not parse duration from alternative FFmpeg output"))
     }
 }
 
