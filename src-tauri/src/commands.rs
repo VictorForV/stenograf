@@ -1287,14 +1287,6 @@ pub async fn run_full_transcription_pipeline(
     });
 
     // Step 2: Transcribe all segments
-    let _ = window.emit(
-        "processing-progress",
-        ProcessingProgress {
-            progress: 50.0,
-            message: "Транскрибирование сегментов...".to_string(),
-        },
-    );
-
     let transcribe_request = TranscribeSegmentsRequest {
         segments: audio_result.segments.clone(),
         model: request.model,
@@ -1309,15 +1301,40 @@ pub async fn run_full_transcription_pipeline(
         message: format!("Транскрибирование {} сегментов...", audio_result.segments.len()),
     });
 
+    let _ = window.emit(
+        "processing-progress",
+        ProcessingProgress {
+            progress: 50.0,
+            message: "Транскрибирование сегментов...".to_string(),
+        },
+    );
+
     let transcription_result = transcribe_segments(window.clone(), transcribe_request).await?;
 
+    let transcription_status = if transcription_result.success { "completed" } else { "error" };
+    let transcription_message = if transcription_result.success {
+        format!("Транскрибировано {} сегментов", transcription_result.transcriptions.len())
+    } else {
+        format!(
+            "Транскрибировано {} из {} сегментов ({} с ошибкой)",
+            transcription_result.transcriptions.len(),
+            transcription_result.total_segments,
+            transcription_result.failed_segments.len(),
+        )
+    };
     let _ = window.emit("pipeline-stage", PipelineStageEvent {
         stage: "transcription".to_string(),
-        status: "completed".to_string(),
-        message: format!("Транскрибировано {} сегментов", transcription_result.transcriptions.len()),
+        status: transcription_status.to_string(),
+        message: transcription_message,
     });
 
     // Step 3: Merge and export
+    let _ = window.emit("pipeline-stage", PipelineStageEvent {
+        stage: "merging".to_string(),
+        status: "started".to_string(),
+        message: "Объединение и экспорт...".to_string(),
+    });
+
     let _ = window.emit(
         "processing-progress",
         ProcessingProgress {
@@ -1325,12 +1342,6 @@ pub async fn run_full_transcription_pipeline(
             message: "Объединение и экспорт...".to_string(),
         },
     );
-
-    let _ = window.emit("pipeline-stage", PipelineStageEvent {
-        stage: "merging".to_string(),
-        status: "started".to_string(),
-        message: "Объединение и экспорт...".to_string(),
-    });
 
     let file_paths: Vec<String> = transcription_result
         .transcriptions
@@ -1363,21 +1374,22 @@ pub async fn run_full_transcription_pipeline(
         message: format!("Сохранено: {}", final_output),
     });
 
-    // Step 4: Complete
-    let _ = window.emit(
-        "processing-progress",
-        ProcessingProgress {
-            progress: 100.0,
-            message: "Полный пайплайн завершен!".to_string(),
-        },
-    );
+    let pipeline_success = transcription_result.success;
+    let pipeline_message = if pipeline_success {
+        "Full pipeline completed successfully".to_string()
+    } else {
+        format!(
+            "Pipeline completed with {} failed segments",
+            transcription_result.failed_segments.len(),
+        )
+    };
 
     Ok(FullPipelineResponse {
-        success: true,
+        success: pipeline_success,
         segments: audio_result.segments,
         transcriptions: transcription_result.transcriptions,
         final_output,
-        message: "Full pipeline completed successfully".to_string(),
+        message: pipeline_message,
     })
 }
 

@@ -760,6 +760,32 @@ class App {
       });
     }
 
+    // Render transcription results
+    if (this.state.transcriptions.length > 0) {
+      const transcribeResults = document.getElementById('transcribeResults')!;
+      transcribeResults.style.display = 'block';
+      clearChildren(transcribeResults);
+      this.state.transcriptions.forEach((tr, idx) => {
+        const item = document.createElement('div');
+        item.style.cssText =
+          'display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border-color);';
+        const rawName = tr.path
+          ? tr.path.split(/[\\/]/).pop() || `transcription_${idx + 1}`
+          : `transcription_${idx + 1}`;
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = rawName;
+        nameSpan.style.color = 'var(--text-primary)';
+        const infoSpan = document.createElement('span');
+        infoSpan.textContent = tr.text
+          ? `${tr.text.length} символов`
+          : '';
+        infoSpan.style.color = 'var(--text-muted)';
+        item.appendChild(nameSpan);
+        item.appendChild(infoSpan);
+        transcribeResults.appendChild(item);
+      });
+    }
+
     // Render merge results with output path
     if (result.final_output) {
       const mergeResults = document.getElementById('mergeResults')!;
@@ -797,9 +823,9 @@ class App {
       this.state.lastOutputPath = this.getParentFolder(result.final_output);
     }
 
-    // Ensure all stages show completed
+    // Mark final stage statuses based on actual result
     this.setStageStatus('splitting', 'completed');
-    this.setStageStatus('transcription', 'completed');
+    this.setStageStatus('transcription', result.success ? 'completed' : 'error');
     this.setStageStatus('merging', 'completed');
 
     this.updateLaunchButton();
@@ -837,22 +863,23 @@ class App {
       },
     ));
 
-    // Generic processing progress (used for splitting progress bar)
+    // Generic processing progress (route to the currently active stage's bar)
     this.unlisteners.push(await this.listen<ProcessingProgress>('processing-progress', (event) => {
       const { progress, message } = event.payload;
-      const lowerMsg = message.toLowerCase();
-      const isTranscribing =
-        lowerMsg.includes('транскриб') || lowerMsg.includes('transcrib');
 
-      if (isTranscribing) {
-        (document.getElementById('transcribeProgressFill') as HTMLElement).style.width =
-          `${Math.min(100, progress)}%`;
-        document.getElementById('transcribeProgressText')!.textContent = message;
-      } else {
-        (document.getElementById('splitProgressFill') as HTMLElement).style.width =
-          `${Math.min(100, progress)}%`;
-        document.getElementById('splitProgressText')!.textContent = message;
-      }
+      // Determine target by which stage is currently 'started' (set by pipeline-stage events)
+      const fillId =
+        this.state.stages.merging === 'started' ? 'mergeProgressFill'
+        : this.state.stages.transcription === 'started' ? 'transcribeProgressFill'
+        : 'splitProgressFill';
+      const textId =
+        this.state.stages.merging === 'started' ? 'mergeProgressText'
+        : this.state.stages.transcription === 'started' ? 'transcribeProgressText'
+        : 'splitProgressText';
+
+      (document.getElementById(fillId) as HTMLElement).style.width =
+        `${Math.min(100, progress)}%`;
+      document.getElementById(textId)!.textContent = message;
     }));
 
     // FFmpeg download progress
@@ -884,6 +911,16 @@ class App {
 
   private setStageStatus(stage: PipelineStage, status: StageStatus): void {
     this.state.stages[stage] = status;
+
+    // Fill progress bar to 100% when stage completes
+    if (status === 'completed' || status === 'error') {
+      const fillMap: Record<PipelineStage, string> = {
+        splitting: 'splitProgressFill',
+        transcription: 'transcribeProgressFill',
+        merging: 'mergeProgressFill',
+      };
+      (document.getElementById(fillMap[stage]) as HTMLElement).style.width = '100%';
+    }
 
     // Update exec card
     const cardMap: Record<PipelineStage, string> = {
