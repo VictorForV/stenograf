@@ -240,3 +240,84 @@ fn default_user_role() -> String {
 fn model_role() -> String {
     "model".to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_model_endpoints() {
+        assert!(GeminiModel::Flash25.endpoint().contains("gemini-2.5-flash"));
+        assert!(GeminiModel::Flash20.endpoint().contains("gemini-2.0-flash:"));
+        assert!(GeminiModel::Flash20_8B.endpoint().contains("gemini-2.0-flash-8b"));
+        assert_eq!(
+            GeminiModel::Custom("models/custom:gen".to_string()).endpoint(),
+            "models/custom:gen"
+        );
+    }
+
+    #[test]
+    fn test_model_display_names() {
+        assert_eq!(GeminiModel::Flash25.display_name(), "Gemini 2.5 Flash");
+        assert_eq!(GeminiModel::Flash20.display_name(), "Gemini 2.0 Flash");
+        assert_eq!(GeminiModel::Flash20_8B.display_name(), "Gemini 2.0 Flash 8B");
+        assert_eq!(
+            GeminiModel::Custom("x".to_string()).display_name(),
+            "Custom Model"
+        );
+    }
+
+    #[test]
+    fn test_is_free_tier() {
+        assert!(!GeminiModel::Flash25.is_free_tier());
+        assert!(!GeminiModel::Flash20.is_free_tier());
+        assert!(GeminiModel::Flash20_8B.is_free_tier());
+        assert!(!GeminiModel::Custom("x".to_string()).is_free_tier());
+    }
+
+    #[test]
+    fn test_model_limits() {
+        let flash25 = GeminiModel::Flash25.get_limits();
+        assert_eq!(flash25.requests_per_minute, 1000);
+        assert_eq!(flash25.tokens_per_minute, 4_000_000);
+
+        let free = GeminiModel::Flash20_8B.get_limits();
+        assert_eq!(free.requests_per_minute, 15);
+        assert_eq!(free.requests_per_day, 1500);
+
+        let custom = GeminiModel::Custom("x".to_string()).get_limits();
+        assert_eq!(custom.requests_per_minute, 60); // default
+    }
+
+    #[test]
+    fn test_default_model() {
+        let model = GeminiModel::default();
+        assert!(matches!(model, GeminiModel::Flash25));
+    }
+
+    #[test]
+    fn test_default_model_limits() {
+        let limits = ModelLimits::default();
+        assert_eq!(limits.requests_per_minute, 60);
+        assert_eq!(limits.tokens_per_minute, 1_000_000);
+        assert_eq!(limits.requests_per_day, 1000);
+    }
+
+    #[test]
+    fn test_language_as_str() {
+        assert_eq!(Language::Auto.as_str(), "auto");
+        assert_eq!(Language::Russian.as_str(), "ru");
+        assert_eq!(Language::English.as_str(), "en");
+        assert_eq!(Language::Custom("fr".to_string()).as_str(), "fr");
+    }
+
+    #[test]
+    fn test_default_language() {
+        assert!(matches!(Language::default(), Language::Auto));
+    }
+
+    #[test]
+    fn test_default_output_format() {
+        assert!(matches!(OutputFormat::default(), OutputFormat::PlainText));
+    }
+}

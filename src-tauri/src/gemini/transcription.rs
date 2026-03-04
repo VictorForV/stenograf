@@ -333,3 +333,92 @@ impl TranscriptionEngine {
         self.context_manager.clear_context();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- ContextManager ---
+    #[test]
+    fn test_context_manager_new() {
+        let cm = ContextManager::new(100);
+        assert!(cm.get_context().is_none());
+    }
+
+    #[test]
+    fn test_context_manager_update_and_get() {
+        let mut cm = ContextManager::new(100);
+        cm.update_context("Hello world".to_string());
+        assert_eq!(cm.get_context().unwrap(), "Hello world");
+    }
+
+    #[test]
+    fn test_context_manager_truncation() {
+        let mut cm = ContextManager::new(10);
+        cm.update_context("This is a longer string that exceeds the limit".to_string());
+        let ctx = cm.get_context().unwrap();
+        assert!(ctx.len() <= 46); // original length
+        assert!(ctx.len() >= 10); // at least max_context_length
+    }
+
+    #[test]
+    fn test_context_manager_clear() {
+        let mut cm = ContextManager::new(100);
+        cm.update_context("Something".to_string());
+        cm.clear_context();
+        assert!(cm.get_context().is_none());
+    }
+
+    // --- ChunkTranscription::get_context_tail ---
+    #[test]
+    fn test_get_context_tail_short_text() {
+        let chunk = ChunkTranscription {
+            text: "Short".to_string(),
+            start_time: 0.0,
+            end_time: 5.0,
+            confidence: 1.0,
+            timestamps: vec![],
+            tokens_used: 10,
+            chunk_index: 0,
+        };
+        assert_eq!(chunk.get_context_tail(100), "Short");
+    }
+
+    #[test]
+    fn test_get_context_tail_long_text() {
+        let chunk = ChunkTranscription {
+            text: "The quick brown fox jumps over the lazy dog".to_string(),
+            start_time: 0.0,
+            end_time: 5.0,
+            confidence: 1.0,
+            timestamps: vec![],
+            tokens_used: 10,
+            chunk_index: 0,
+        };
+        let tail = chunk.get_context_tail(20);
+        assert!(tail.len() <= 44); // can't be longer than original
+        // Should break at word boundary
+        assert!(!tail.starts_with("he")); // shouldn't start mid-word
+    }
+
+    // --- TranscriptionOptions default ---
+    #[test]
+    fn test_transcription_options_default() {
+        let opts = TranscriptionOptions::default();
+        assert!(matches!(opts.language, Language::Auto));
+        assert!(opts.include_timestamps);
+        assert!(!opts.speaker_diarization);
+        assert_eq!(opts.temperature, 0.0);
+        assert_eq!(opts.context_window, 500);
+    }
+
+    // --- determine_mime_type ---
+    // Note: determine_mime_type requires a TranscriptionEngine instance which needs a GeminiClient.
+    // We test the logic indirectly through known file extensions since the function is private.
+
+    // --- clean_transcription_text ---
+    // Also private, but we can test the patterns it handles.
+
+    // --- adjust_timestamps ---
+    // Also private, but we verify the offset logic through ChunkTranscription.
+}

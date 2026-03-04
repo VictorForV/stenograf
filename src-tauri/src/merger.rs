@@ -536,3 +536,286 @@ impl TranscriptionMerger {
         self.files.iter().map(|f| f.segments.len()).sum()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn default_merger() -> TranscriptionMerger {
+        TranscriptionMerger::new(MergeOptions::default())
+    }
+
+    fn merger_with_options(opts: MergeOptions) -> TranscriptionMerger {
+        TranscriptionMerger::new(opts)
+    }
+
+    // --- MergeOptions default ---
+    #[test]
+    fn test_merge_options_default() {
+        let opts = MergeOptions::default();
+        assert_eq!(opts.output_format, FileFormat::Txt);
+        assert_eq!(opts.time_offset_seconds, 0.0);
+        assert!(!opts.remove_timestamps);
+        assert!(opts.add_file_markers);
+    }
+
+    // --- looks_like_srt ---
+    #[test]
+    fn test_looks_like_srt_valid() {
+        let m = default_merger();
+        let content = "1\n00:00:00,000 --> 00:00:05,000\nHello world\n";
+        assert!(m.looks_like_srt(content));
+    }
+
+    #[test]
+    fn test_looks_like_srt_dot_separator() {
+        let m = default_merger();
+        let content = "1\n00:00:00.000 --> 00:00:05.000\nHello\n";
+        assert!(m.looks_like_srt(content));
+    }
+
+    #[test]
+    fn test_looks_like_srt_plain_text() {
+        let m = default_merger();
+        assert!(!m.looks_like_srt("Just some plain text."));
+    }
+
+    // --- extract_sequence_number ---
+    #[test]
+    fn test_extract_sequence_number_simple() {
+        let m = default_merger();
+        assert_eq!(m.extract_sequence_number("chunk_01.txt"), Some(1));
+        assert_eq!(m.extract_sequence_number("part_5.srt"), Some(5));
+        assert_eq!(m.extract_sequence_number("file42.txt"), Some(42));
+    }
+
+    #[test]
+    fn test_extract_sequence_number_no_number() {
+        let m = default_merger();
+        assert_eq!(m.extract_sequence_number("notes.txt"), None);
+    }
+
+    // --- parse_srt_timestamp ---
+    #[test]
+    fn test_parse_srt_timestamp_comma() {
+        let m = default_merger();
+        let result = m.parse_srt_timestamp("01:02:03,456").unwrap();
+        let expected = 1.0 * 3600.0 + 2.0 * 60.0 + 3.456;
+        assert!((result - expected).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_parse_srt_timestamp_dot() {
+        let m = default_merger();
+        let result = m.parse_srt_timestamp("00:00:10.500").unwrap();
+        assert!((result - 10.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_parse_srt_timestamp_zero() {
+        let m = default_merger();
+        let result = m.parse_srt_timestamp("00:00:00,000").unwrap();
+        assert!((result - 0.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_parse_srt_timestamp_invalid() {
+        let m = default_merger();
+        assert!(m.parse_srt_timestamp("invalid").is_err());
+        assert!(m.parse_srt_timestamp("00:00").is_err());
+    }
+
+    // --- format_srt_timestamp ---
+    #[test]
+    fn test_format_srt_timestamp() {
+        let m = default_merger();
+        assert_eq!(m.format_srt_timestamp(0.0), "00:00:00,000");
+        assert_eq!(m.format_srt_timestamp(61.5), "00:01:01,500");
+        assert_eq!(m.format_srt_timestamp(3661.123), "01:01:01,123");
+    }
+
+    // --- format_txt_timestamp ---
+    #[test]
+    fn test_format_txt_timestamp_no_hours() {
+        let m = default_merger();
+        assert_eq!(m.format_txt_timestamp(0.0), "00:00");
+        assert_eq!(m.format_txt_timestamp(65.0), "01:05");
+        assert_eq!(m.format_txt_timestamp(599.0), "09:59");
+    }
+
+    #[test]
+    fn test_format_txt_timestamp_with_hours() {
+        let m = default_merger();
+        assert_eq!(m.format_txt_timestamp(3600.0), "01:00:00");
+        assert_eq!(m.format_txt_timestamp(3661.0), "01:01:01");
+    }
+
+    // --- detect_format ---
+    #[test]
+    fn test_detect_format_by_extension() {
+        let m = default_merger();
+        assert_eq!(
+            m.detect_format(Path::new("file.srt"), "").unwrap(),
+            FileFormat::Srt
+        );
+        assert_eq!(
+            m.detect_format(Path::new("file.md"), "").unwrap(),
+            FileFormat::Markdown
+        );
+        assert_eq!(
+            m.detect_format(Path::new("file.txt"), "plain text").unwrap(),
+            FileFormat::Txt
+        );
+    }
+
+    #[test]
+    fn test_detect_format_txt_with_srt_content() {
+        let m = default_merger();
+        let srt_content = "1\n00:00:00,000 --> 00:00:05,000\nText\n";
+        assert_eq!(
+            m.detect_format(Path::new("file.txt"), srt_content).unwrap(),
+            FileFormat::Srt
+        );
+    }
+
+    #[test]
+    fn test_detect_format_fallback_markdown() {
+        let m = default_merger();
+        assert_eq!(
+            m.detect_format(Path::new("file"), "# Heading\nContent").unwrap(),
+            FileFormat::Markdown
+        );
+    }
+
+    #[test]
+    fn test_detect_format_fallback_txt() {
+        let m = default_merger();
+        assert_eq!(
+            m.detect_format(Path::new("file"), "Just some text").unwrap(),
+            FileFormat::Txt
+        );
+    }
+
+    // --- parse_srt ---
+    #[test]
+    fn test_parse_srt_basic() {
+        let m = default_merger();
+        let content = "1\n00:00:00,000 --> 00:00:05,000\nHello world\n\n2\n00:00:05,000 --> 00:00:10,000\nSecond line\n";
+        let segments = m.parse_srt(content, "test.srt").unwrap();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].text, "Hello world");
+        assert!((segments[0].start_time - 0.0).abs() < 0.001);
+        assert!((segments[0].end_time.unwrap() - 5.0).abs() < 0.001);
+        assert_eq!(segments[1].text, "Second line");
+    }
+
+    #[test]
+    fn test_parse_srt_empty() {
+        let m = default_merger();
+        let segments = m.parse_srt("", "test.srt").unwrap();
+        assert!(segments.is_empty());
+    }
+
+    // --- parse_txt ---
+    #[test]
+    fn test_parse_txt_with_timestamps() {
+        let m = default_merger();
+        let content = "[00:00:05] Hello\n[00:00:10] World\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].text, "Hello");
+        assert_eq!(segments[1].text, "World");
+    }
+
+    #[test]
+    fn test_parse_txt_plain() {
+        let m = default_merger();
+        let content = "Just a plain sentence.";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert!(!segments.is_empty());
+        assert!(segments[0].text.contains("Just a plain sentence"));
+    }
+
+    #[test]
+    fn test_parse_txt_empty_lines_skipped() {
+        let m = default_merger();
+        let content = "Line one\n\n\nLine two\n";
+        let segments = m.parse_txt(content, "test.txt").unwrap();
+        assert_eq!(segments.len(), 2);
+    }
+
+    // --- parse_markdown ---
+    #[test]
+    fn test_parse_markdown_skips_headers() {
+        let m = default_merger();
+        let content = "# Title\n\nSome content\n\n## Section\n\nMore content\n";
+        let segments = m.parse_markdown(content, "test.md").unwrap();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].text, "Some content");
+        assert_eq!(segments[1].text, "More content");
+    }
+
+    // --- format_as_srt ---
+    #[test]
+    fn test_format_as_srt() {
+        let m = merger_with_options(MergeOptions {
+            add_file_markers: false,
+            ..MergeOptions::default()
+        });
+        let segments = vec![TranscriptionSegment {
+            start_time: 0.0,
+            end_time: Some(5.0),
+            text: "Hello".to_string(),
+            file_index: 0,
+            original_filename: "test.srt".to_string(),
+        }];
+        let result = m.format_as_srt(&segments).unwrap();
+        assert!(result.contains("00:00:00,000 --> 00:00:05,000"));
+        assert!(result.contains("Hello"));
+    }
+
+    // --- format_as_txt ---
+    #[test]
+    fn test_format_as_txt_with_timestamps_and_markers() {
+        let m = default_merger();
+        let segments = vec![TranscriptionSegment {
+            start_time: 65.0,
+            end_time: Some(70.0),
+            text: "Content".to_string(),
+            file_index: 0,
+            original_filename: "audio.txt".to_string(),
+        }];
+        let result = m.format_as_txt(&segments).unwrap();
+        assert!(result.contains("[01:05]"));
+        assert!(result.contains("[audio.txt]"));
+        assert!(result.contains("Content"));
+    }
+
+    #[test]
+    fn test_format_as_txt_no_timestamps() {
+        let m = merger_with_options(MergeOptions {
+            remove_timestamps: true,
+            add_file_markers: false,
+            ..MergeOptions::default()
+        });
+        let segments = vec![TranscriptionSegment {
+            start_time: 65.0,
+            end_time: Some(70.0),
+            text: "Content".to_string(),
+            file_index: 0,
+            original_filename: "audio.txt".to_string(),
+        }];
+        let result = m.format_as_txt(&segments).unwrap();
+        assert!(!result.contains("[01:05]"));
+        assert!(!result.contains("[audio.txt]"));
+        assert_eq!(result.trim(), "Content");
+    }
+
+    // --- get_file_count / get_total_segments ---
+    #[test]
+    fn test_empty_merger_counts() {
+        let m = default_merger();
+        assert_eq!(m.get_file_count(), 0);
+        assert_eq!(m.get_total_segments(), 0);
+    }
+}

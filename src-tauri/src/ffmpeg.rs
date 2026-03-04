@@ -7,6 +7,7 @@ use tauri::Window;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command as TokioCommand;
+#[cfg(not(target_os = "linux"))]
 use zip::ZipArchive;
 
 pub struct FFmpegManager {

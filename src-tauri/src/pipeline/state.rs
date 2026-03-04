@@ -119,3 +119,95 @@ impl Default for PipelineStateManager {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_new_state_is_idle() {
+        let mgr = PipelineStateManager::new();
+        assert!(!mgr.is_running());
+        assert!(!mgr.is_completed());
+        assert!(!mgr.is_failed());
+    }
+
+    #[test]
+    fn test_start_pipeline() {
+        let mut mgr = PipelineStateManager::new();
+        mgr.start_pipeline();
+        assert!(mgr.is_running());
+        assert!(!mgr.is_completed());
+        assert!(!mgr.is_failed());
+    }
+
+    #[test]
+    fn test_update_stage() {
+        let mut mgr = PipelineStateManager::new();
+        mgr.start_pipeline();
+        mgr.update_stage("splitting", 0.5);
+        assert!(mgr.is_running());
+        assert_eq!(mgr.get_stage_progress("splitting"), Some(0.5));
+        assert_eq!(mgr.get_stage_progress("nonexistent"), None);
+    }
+
+    #[test]
+    fn test_complete_pipeline() {
+        let mut mgr = PipelineStateManager::new();
+        mgr.start_pipeline();
+        mgr.complete_pipeline("/output/path".to_string());
+        assert!(mgr.is_completed());
+        assert!(!mgr.is_running());
+    }
+
+    #[test]
+    fn test_fail_pipeline() {
+        let mut mgr = PipelineStateManager::new();
+        mgr.start_pipeline();
+        mgr.fail_pipeline("transcription".to_string(), "API error".to_string());
+        assert!(mgr.is_failed());
+        assert!(!mgr.is_running());
+    }
+
+    #[test]
+    fn test_overall_progress_empty() {
+        let mgr = PipelineStateManager::new();
+        assert_eq!(mgr.get_overall_progress(), 0.0);
+    }
+
+    #[test]
+    fn test_overall_progress_multiple_stages() {
+        let mut mgr = PipelineStateManager::new();
+        mgr.start_pipeline();
+        mgr.update_stage("split", 1.0);
+        mgr.update_stage("transcribe", 0.5);
+        let progress = mgr.get_overall_progress();
+        assert!((progress - 0.75).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_reset() {
+        let mut mgr = PipelineStateManager::new();
+        mgr.start_pipeline();
+        mgr.update_stage("split", 1.0);
+        mgr.reset();
+        assert!(!mgr.is_running());
+        assert_eq!(mgr.get_overall_progress(), 0.0);
+        assert_eq!(mgr.get_stage_progress("split"), None);
+    }
+
+    #[test]
+    fn test_get_duration_not_started() {
+        let mgr = PipelineStateManager::new();
+        assert!(mgr.get_duration().is_none());
+    }
+
+    #[test]
+    fn test_get_duration_completed() {
+        let mut mgr = PipelineStateManager::new();
+        mgr.start_pipeline();
+        mgr.complete_pipeline("out".to_string());
+        let dur = mgr.get_duration();
+        assert!(dur.is_some());
+    }
+}

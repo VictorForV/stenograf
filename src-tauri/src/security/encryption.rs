@@ -119,11 +119,14 @@ mod tests {
         // Initially should not have a key
         assert!(!storage.has_api_key().await);
 
-        // Store a key
-        storage
-            .store_api_key(test_key)
-            .await
-            .expect("Should store key");
+        // Store a key — skip test if no secret service is available (e.g. CI, Docker)
+        match storage.store_api_key(test_key).await {
+            Err(e) if e.to_string().contains("secret service") || e.to_string().contains("dbus") => {
+                eprintln!("Skipping test_storage_operations: no secret service available");
+                return;
+            }
+            other => other.expect("Should store key"),
+        };
 
         // Should now have a key
         assert!(storage.has_api_key().await);
