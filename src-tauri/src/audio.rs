@@ -144,7 +144,7 @@ impl AudioProcessor {
 
         let chunks = if options.use_silence_detection {
             println!("Using silence detection for splitting");
-            self.split_by_silence_to_directory(
+            self.split_by_silence(
                 input_path,
                 &options,
                 total_duration,
@@ -154,7 +154,7 @@ impl AudioProcessor {
             .await?
         } else {
             println!("Using time-based splitting");
-            self.split_by_time_to_directory(
+            self.split_by_time(
                 input_path,
                 &options,
                 total_duration,
@@ -171,48 +171,6 @@ impl AudioProcessor {
     }
 
     async fn split_by_time(
-        &self,
-        input_path: &str,
-        options: &ProcessingOptions,
-        total_duration: f64,
-        output_dir: &Path,
-        progress_callback: impl Fn(f32, String),
-    ) -> Result<Vec<AudioChunk>> {
-        let max_duration = options.max_duration_seconds as f64;
-        let chunk_count = (total_duration / max_duration).ceil() as usize;
-        let mut chunks = Vec::new();
-
-        for i in 0..chunk_count {
-            let start_time = i as f64 * max_duration;
-            let duration = if start_time + max_duration > total_duration {
-                total_duration - start_time
-            } else {
-                max_duration
-            };
-
-            progress_callback(
-                20.0 + (70.0 * (i as f32 + 1.0) / chunk_count as f32),
-                format!("Обработка сегмента {} из {}...", i + 1, chunk_count),
-            );
-
-            let chunk_path =
-                output_dir.join(format!("chunk_{:03}.{}", i + 1, options.output_format));
-
-            self.extract_audio_segment(input_path, &chunk_path, start_time, duration)
-                .await?;
-
-            chunks.push(AudioChunk {
-                path: chunk_path,
-                start_time,
-                duration,
-                chunk_number: i + 1,
-            });
-        }
-
-        Ok(chunks)
-    }
-
-    async fn split_by_time_to_directory(
         &self,
         input_path: &str,
         options: &ProcessingOptions,
@@ -346,98 +304,6 @@ impl AudioProcessor {
         Ok(chunks)
     }
 
-    async fn split_by_silence_to_directory(
-        &self,
-        input_path: &str,
-        options: &ProcessingOptions,
-        total_duration: f64,
-        output_dir: &Path,
-        progress_callback: impl Fn(f32, String),
-    ) -> Result<Vec<AudioChunk>> {
-        progress_callback(15.0, "Поиск точек тишины...".to_string());
-
-        // Detect silence points
-        let silence_points = self.detect_silence_points(input_path).await?;
-        println!(
-            "Found {} silence points: {:?}",
-            silence_points.len(),
-            silence_points
-        );
-
-        // If no silence points found or very few, fallback to time-based splitting
-        if silence_points.len() < 2 {
-            println!("Not enough silence points found, falling back to time-based splitting");
-            return self
-                .split_by_time_to_directory(
-                    input_path,
-                    options,
-                    total_duration,
-                    output_dir,
-                    progress_callback,
-                )
-                .await;
-        }
-
-        progress_callback(25.0, "Создание сегментов на основе тишины...".to_string());
-
-        let mut chunks = Vec::new();
-        let mut current_start = 0.0;
-        let mut chunk_number = 1;
-        let max_duration = options.max_duration_seconds as f64;
-
-        for (i, &silence_point) in silence_points.iter().enumerate() {
-            let current_duration = silence_point - current_start;
-
-            // If this chunk would be too long, or we've reached the end
-            if current_duration >= max_duration || i == silence_points.len() - 1 {
-                progress_callback(
-                    25.0 + (65.0 * (chunk_number as f32) / (silence_points.len() as f32 + 1.0)),
-                    format!("Обработка сегмента {}...", chunk_number),
-                );
-
-                let end_time = if i == silence_points.len() - 1 {
-                    total_duration
-                } else {
-                    silence_point
-                };
-                let actual_duration = end_time - current_start;
-
-                let chunk_path = output_dir.join(format!(
-                    "chunk_{:03}.{}",
-                    chunk_number, options.output_format
-                ));
-
-                self.extract_audio_segment(input_path, &chunk_path, current_start, actual_duration)
-                    .await?;
-
-                chunks.push(AudioChunk {
-                    path: chunk_path,
-                    start_time: current_start,
-                    duration: actual_duration,
-                    chunk_number,
-                });
-
-                current_start = silence_point;
-                chunk_number += 1;
-            }
-        }
-
-        // Handle case where no silence was detected
-        if chunks.is_empty() {
-            return self
-                .split_by_time_to_directory(
-                    input_path,
-                    options,
-                    total_duration,
-                    output_dir,
-                    progress_callback,
-                )
-                .await;
-        }
-
-        Ok(chunks)
-    }
-
     async fn detect_silence_points(&self, input_path: &str) -> Result<Vec<f64>> {
         println!("Detecting silence points in: {}", input_path);
         let ffmpeg_path = self.ffmpeg_manager.get_ffmpeg_path()?;
@@ -549,4 +415,37 @@ fn extract_time_from_silence_line(line: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_time_from_silence_line_valid() {
+        let line = "[silencedetect @ 0x5555] silence_end: 123.456 | silence_duration: 2.345";
+        assert_eq!(
+            extract_time_from_silence_line(line),
+            Some("123.456".to_string())
+        );
+    }
+
+    #[test]
+    fn test_extract_time_from_silence_line_no_match() {
+        let line = "[silencedetect @ 0x5555] silence_start: 100.0";
+        assert_eq!(extract_time_from_silence_line(line), None);
+    }
+
+    #[test]
+    fn test_extract_time_from_silence_line_empty() {
+        assert_eq!(extract_time_from_silence_line(""), None);
+    }
+
+    #[test]
+    fn test_processing_options_default() {
+        let opts = ProcessingOptions::default();
+        assert_eq!(opts.max_duration_seconds, 1800);
+        assert!(opts.use_silence_detection);
+        assert_eq!(opts.output_format, "mp3");
+    }
 }
