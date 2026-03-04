@@ -399,13 +399,17 @@ impl TranscriptionEngine {
         response: TranscriptionResponse,
         chunk: &AudioChunk,
     ) -> Result<ChunkTranscription> {
-        let mut text = response.text;
+        // Re-normalize with chunk duration context (resolves remaining ambiguous timestamps)
+        let mut text = normalize_gemini_timestamps(&response.text, Some(chunk.duration));
 
         // Clean up the text based on output format
         text = self.clean_transcription_text(&text);
 
+        // Re-extract timestamps from the fully normalized and cleaned text
+        let extracted_timestamps = extract_timestamps_from_text(&text);
+
         // Adjust timestamps to be relative to the full recording
-        let adjusted_timestamps = self.adjust_timestamps(&response.timestamps, chunk.start_time);
+        let adjusted_timestamps = self.adjust_timestamps(&extracted_timestamps, chunk.start_time);
 
         Ok(ChunkTranscription {
             text,

@@ -198,13 +198,16 @@ impl GeminiClient {
             return Err(anyhow!("No parts in candidate response"));
         }
 
-        let text = &candidate.content.parts[0].text;
+        let raw_text = &candidate.content.parts[0].text;
 
-        // Parse timestamps if present (basic implementation)
-        let timestamps = self.extract_timestamps(text);
+        // Normalize Gemini timestamps (no chunk-duration hint at this stage)
+        let text = super::transcription::normalize_gemini_timestamps(raw_text, None);
+
+        // Extract structured timestamps from normalized text
+        let timestamps = super::transcription::extract_timestamps_from_text(&text);
 
         // Calculate basic confidence (placeholder - Gemini doesn't provide this directly)
-        let confidence = 0.95; // Assume high confidence for successful responses
+        let confidence = 0.95;
 
         // Extract token usage
         let tokens_used = response
@@ -214,53 +217,11 @@ impl GeminiClient {
             .unwrap_or(0);
 
         Ok(TranscriptionResponse {
-            text: text.clone(),
+            text,
             timestamps,
             confidence,
             tokens_used,
         })
-    }
-
-    fn extract_timestamps(&self, text: &str) -> Vec<Timestamp> {
-        // Basic timestamp extraction for [HH:MM:SS.mmm] format
-        // This is a simplified implementation
-        let mut timestamps = Vec::new();
-        let lines: Vec<&str> = text.lines().collect();
-
-        for line in lines {
-            if let Some(timestamp_match) = self.parse_timestamp_line(line) {
-                timestamps.push(timestamp_match);
-            }
-        }
-
-        timestamps
-    }
-
-    fn parse_timestamp_line(&self, line: &str) -> Option<Timestamp> {
-        // Look for pattern like [00:01:23.456] Some text here
-        use regex::Regex;
-        lazy_static::lazy_static! {
-            static ref TIMESTAMP_REGEX: Regex = Regex::new(r"\[(\d{2}):(\d{2}):(\d{2})\.(\d{3})\]\s*(.+)").unwrap();
-        }
-
-        if let Some(captures) = TIMESTAMP_REGEX.captures(line) {
-            let hours: u32 = captures[1].parse().ok()?;
-            let minutes: u32 = captures[2].parse().ok()?;
-            let seconds: u32 = captures[3].parse().ok()?;
-            let milliseconds: u32 = captures[4].parse().ok()?;
-            let text = captures[5].to_string();
-
-            let start_time =
-                (hours * 3600 + minutes * 60 + seconds) as f64 + milliseconds as f64 / 1000.0;
-
-            Some(Timestamp {
-                start: start_time,
-                end: start_time + 5.0, // Assume 5 second duration (placeholder)
-                text,
-            })
-        } else {
-            None
-        }
     }
 
     pub fn get_model(&self) -> &GeminiModel {
