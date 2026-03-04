@@ -436,9 +436,9 @@ class TranscriptionAssistant {
     console.log('Обработка завершена:', result);
     this.updateProgress(100, 'Обработка завершена!');
     
-    // Add green gradient to completed progress bar
+    // Add green gradient to completed progress bar only on success
     const splittingFill = document.getElementById('splittingProgressFill');
-    if (splittingFill) {
+    if (splittingFill && result.success) {
       splittingFill.classList.add('completed');
     }
     // Показать раздел результатов и отобразить обработанные сегменты (если элемент существует)

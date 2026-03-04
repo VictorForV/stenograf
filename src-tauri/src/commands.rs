@@ -849,21 +849,12 @@ pub async fn transcribe_segments(
                     }
                     Err(e) => {
                         // Write failures indicate persistent filesystem issues (full disk,
-                        // read-only path, etc.). Break immediately to avoid wasting API
-                        // calls on segments whose results can't be saved.
-                        log::error!("Segment {} transcribed but failed to save: {}. Stopping to avoid wasting API calls.", index, e);
-                        failed_segments.push(FailedSegment {
-                            index,
-                            error: format!("Transcribed but failed to save: {}", e),
-                        });
-                        // Mark remaining segments as failed due to write error
-                        for remaining_index in (index + 1)..total_segments {
-                            failed_segments.push(FailedSegment {
-                                index: remaining_index,
-                                error: "Skipped due to filesystem write failure on earlier segment".to_string(),
-                            });
-                        }
-                        break;
+                        // read-only path, etc.). Return an error to abort the pipeline and
+                        // prevent merge/export from proceeding with incomplete transcriptions.
+                        return Err(format!(
+                            "Segment {} transcribed but failed to save: {}",
+                            index, e
+                        ));
                     }
                 }
             }
