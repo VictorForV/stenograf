@@ -146,7 +146,10 @@ impl FFmpegManager {
 
     async fn download_ffmpeg_internal(&self, window: Option<Window>) -> Result<()> {
         let download_url = self.get_download_url();
-        let ffmpeg_dir = self.ffmpeg_path.parent().unwrap();
+        let ffmpeg_dir = self
+            .ffmpeg_path
+            .parent()
+            .ok_or_else(|| anyhow!("ffmpeg_path has no parent directory"))?;
 
         // Create directory
         fs::create_dir_all(ffmpeg_dir).await?;
@@ -268,9 +271,6 @@ impl FFmpegManager {
             use tar::Archive;
             use xz2::read::XzDecoder;
 
-            let ffmpeg_dir = archive_path
-                .parent()
-                .ok_or_else(|| anyhow!("Archive path has no parent directory"))?;
             let file = std::fs::File::open(archive_path)?;
             let decoder = XzDecoder::new(BufReader::new(file));
             let mut archive = Archive::new(decoder);
@@ -280,13 +280,12 @@ impl FFmpegManager {
                 let path = entry.path()?.to_path_buf();
                 if let Some(name) = path.file_name() {
                     if name == "ffmpeg" {
-                        let output_path = ffmpeg_dir.join("ffmpeg");
-                        entry.unpack(&output_path)?;
+                        entry.unpack(ffmpeg_path)?;
                         #[cfg(unix)]
                         {
                             use std::os::unix::fs::PermissionsExt;
                             std::fs::set_permissions(
-                                &output_path,
+                                ffmpeg_path,
                                 std::fs::Permissions::from_mode(0o755),
                             )?;
                         }

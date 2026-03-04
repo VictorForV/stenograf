@@ -518,6 +518,7 @@ impl TranscriptionMerger {
     }
 
     fn format_txt_timestamp(&self, seconds: f64) -> String {
+        let seconds = seconds.max(0.0);
         let total_seconds = seconds as u64;
         let hours = total_seconds / 3600;
         let minutes = (total_seconds % 3600) / 60;

@@ -57,7 +57,8 @@ impl ChunkTranscription {
             let start_pos = text.len().saturating_sub(max_chars);
 
             // Find a safe char boundary near start_pos
-            let safe_start = text.char_indices()
+            let safe_start = text
+                .char_indices()
                 .find(|(i, _)| *i >= start_pos)
                 .map(|(i, _)| i)
                 .unwrap_or(text.len());
@@ -95,8 +96,8 @@ impl ContextManager {
             // Truncate to max length, preferring the end
             let target_start = new_context.len() - self.max_context_length;
             let mut start = target_start;
-            while !new_context.is_char_boundary(start) && start < new_context.len() {
-                start += 1;
+            while start > 0 && !new_context.is_char_boundary(start) {
+                start -= 1;
             }
             self.previous_context = Some(new_context[start..].to_string());
         } else {
@@ -153,7 +154,7 @@ impl TranscriptionEngine {
             mime_type,
             prompt,
             temperature: self.options.temperature,
-            max_output_tokens: 16384,  // Increased for longer audio segments (30 min chunks)
+            max_output_tokens: 16384, // Increased for longer audio segments (30 min chunks)
         };
 
         // Send to Gemini API with retry logic
@@ -359,7 +360,10 @@ mod tests {
         cm.update_context(original.to_string());
         let ctx = cm.get_context().unwrap();
         assert!(ctx.len() < original.len(), "Context should be truncated");
-        assert!(ctx.len() <= 11, "Should be near max_context_length (allowing for char boundary)");
+        assert!(
+            ctx.len() <= 11,
+            "Should be near max_context_length (allowing for char boundary)"
+        );
     }
 
     #[test]
@@ -398,9 +402,15 @@ mod tests {
         };
         let original_len = chunk.text.len();
         let tail = chunk.get_context_tail(20);
-        assert!(tail.len() < original_len, "Tail should be shorter than original");
+        assert!(
+            tail.len() < original_len,
+            "Tail should be shorter than original"
+        );
         assert!(tail.len() <= 25, "Tail should be roughly max_chars or less");
-        assert!(chunk.text.contains(tail.trim()), "Tail should be a substring of original");
+        assert!(
+            chunk.text.contains(tail.trim()),
+            "Tail should be a substring of original"
+        );
     }
 
     // --- TranscriptionOptions default ---
