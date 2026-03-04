@@ -67,6 +67,7 @@ impl GeminiClient {
                 top_p: None,
                 top_k: None,
             }),
+            system_instruction: None,
         };
 
         let url = format!(
@@ -117,6 +118,7 @@ impl GeminiClient {
                 top_p: None,
                 top_k: None,
             }),
+            system_instruction: None,
         };
 
         let url = format!(

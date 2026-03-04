@@ -39,9 +39,9 @@ documentation and recommended practices.
 **Files:**
 - Modify: `src-tauri/src/gemini/models.rs`
 
-- [ ] Add `system_instruction: Option<Content>` field to `GeminiRequest` with `#[serde(skip_serializing_if = "Option::is_none")]`
-- [ ] Write test that serializes GeminiRequest with and without system_instruction to verify correct JSON output
-- [ ] Run project test suite - must pass before task 2
+- [x] Add `system_instruction: Option<Content>` field to `GeminiRequest` with `#[serde(skip_serializing_if = "Option::is_none")]`
+- [x] Write test that serializes GeminiRequest with and without system_instruction to verify correct JSON output
+- [x] Run project test suite - must pass before task 2
 
 ### Task 2: Thread system_instruction through the client layer
 

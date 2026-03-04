@@ -98,6 +98,8 @@ pub struct GeminiRequest {
     pub contents: Vec<Content>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generation_config: Option<GenerationConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_instruction: Option<Content>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -319,5 +321,49 @@ mod tests {
     #[test]
     fn test_default_output_format() {
         assert!(matches!(OutputFormat::default(), OutputFormat::PlainText));
+    }
+
+    #[test]
+    fn test_gemini_request_serialization_without_system_instruction() {
+        let request = GeminiRequest {
+            contents: vec![Content {
+                role: "user".to_string(),
+                parts: vec![Part::Text {
+                    text: "Hello".to_string(),
+                }],
+            }],
+            generation_config: None,
+            system_instruction: None,
+        };
+
+        let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("contents").is_some());
+        assert!(json.get("systemInstruction").is_none());
+        assert!(json.get("generationConfig").is_none());
+    }
+
+    #[test]
+    fn test_gemini_request_serialization_with_system_instruction() {
+        let request = GeminiRequest {
+            contents: vec![Content {
+                role: "user".to_string(),
+                parts: vec![Part::Text {
+                    text: "Hello".to_string(),
+                }],
+            }],
+            generation_config: None,
+            system_instruction: Some(Content {
+                role: "user".to_string(),
+                parts: vec![Part::Text {
+                    text: "You are a transcriptionist.".to_string(),
+                }],
+            }),
+        };
+
+        let json = serde_json::to_value(&request).unwrap();
+        assert!(json.get("contents").is_some());
+        let sys = json.get("systemInstruction").expect("systemInstruction should be present");
+        let parts = sys.get("parts").unwrap().as_array().unwrap();
+        assert_eq!(parts[0]["text"], "You are a transcriptionist.");
     }
 }
