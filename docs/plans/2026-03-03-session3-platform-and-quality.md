@@ -131,10 +131,10 @@ Fix FFmpeg cross-platform issues, replace blocking sync I/O with async, clean up
 **Files:**
 - Modify: `package.json`
 
-- [ ] Remove `@tauri-apps/plugin-store` (`^2.4.0`, Tauri v2 package incompatible with v1 API) from `package.json`
-- [ ] Run `npm install` to update lockfile
-- [ ] Verify no imports of `@tauri-apps/plugin-store` exist in `src/` files
-- [ ] Commit changes
+- [x] Remove `@tauri-apps/plugin-store` (`^2.4.0`, Tauri v2 package incompatible with v1 API) from `package.json`
+- [x] Run `npm install` to update lockfile
+- [x] Verify no imports of `@tauri-apps/plugin-store` exist in `src/` files
+- [x] Commit changes
 
 ### Task 10: Verify acceptance criteria
 
