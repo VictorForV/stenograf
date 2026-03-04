@@ -1380,3 +1380,35 @@ pub async fn run_full_transcription_pipeline(
         message: "Full pipeline completed successfully".to_string(),
     })
 }
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn pipeline_stage_event_serializes() {
+        let event = PipelineStageEvent {
+            stage: "splitting".to_string(),
+            status: "started".to_string(),
+            message: "Test".to_string(),
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(json.contains("splitting"));
+        assert!(json.contains("started"));
+    }
+
+    #[test]
+    fn transcription_segment_event_serializes() {
+        let event = TranscriptionSegmentEvent {
+            index: 0,
+            total: 3,
+            status: "completed".to_string(),
+            text_length: 1500,
+            segment_name: "seg_001.mp3".to_string(),
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(json.contains("\"index\":0"));
+        assert!(json.contains("\"total\":3"));
+        assert!(json.contains("seg_001.mp3"));
+    }
+}
