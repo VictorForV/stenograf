@@ -27,6 +27,22 @@ pub struct ProcessingProgress {
     pub message: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PipelineStageEvent {
+    pub stage: String,
+    pub status: String, // "started" | "completed" | "error"
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TranscriptionSegmentEvent {
+    pub index: usize,
+    pub total: usize,
+    pub status: String, // "started" | "completed" | "error"
+    pub text_length: usize,
+    pub segment_name: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ProcessingResult {
     pub success: bool,
@@ -831,8 +847,25 @@ pub async fn transcribe_segments(
             duration,
         };
 
+        let segment_name = PathBuf::from(&segment.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| format!("segment_{}", index + 1));
+
+        let _ = window.emit(
+            "transcription-segment-progress",
+            TranscriptionSegmentEvent {
+                index,
+                total: total_segments,
+                status: "started".to_string(),
+                text_length: 0,
+                segment_name: segment_name.clone(),
+            },
+        );
+
         match engine.process_chunk(&audio_chunk, |_progress| {}).await {
             Ok(result) => {
+                let result_text_len = result.text.len();
                 let mut transcript_path = PathBuf::from(&segment.path);
                 transcript_path.set_extension("txt");
 
@@ -857,6 +890,16 @@ pub async fn transcribe_segments(
                             start_time: segment.start_time,
                             confidence: result.confidence,
                         });
+                        let _ = window.emit(
+                            "transcription-segment-progress",
+                            TranscriptionSegmentEvent {
+                                index,
+                                total: total_segments,
+                                status: "completed".to_string(),
+                                text_length: result_text_len,
+                                segment_name: segment_name.clone(),
+                            },
+                        );
                     }
                     Err(e) => {
                         // Write failures indicate persistent filesystem issues (full disk,
@@ -876,6 +919,16 @@ pub async fn transcribe_segments(
                     index,
                     error: e.to_string(),
                 });
+                let _ = window.emit(
+                    "transcription-segment-progress",
+                    TranscriptionSegmentEvent {
+                        index,
+                        total: total_segments,
+                        status: "error".to_string(),
+                        text_length: 0,
+                        segment_name: segment_name.clone(),
+                    },
+                );
             }
         }
     }
@@ -1219,7 +1272,19 @@ pub async fn run_full_transcription_pipeline(
         output_format: "mp3".to_string(),
     };
 
+    let _ = window.emit("pipeline-stage", PipelineStageEvent {
+        stage: "splitting".to_string(),
+        status: "started".to_string(),
+        message: "Разделение аудио на сегменты...".to_string(),
+    });
+
     let audio_result = start_audio_processing(window.clone(), request.file_path.clone(), request.max_duration as u32, request.use_silence_detection).await?;
+
+    let _ = window.emit("pipeline-stage", PipelineStageEvent {
+        stage: "splitting".to_string(),
+        status: "completed".to_string(),
+        message: format!("Создано {} сегментов", audio_result.segments.len()),
+    });
 
     // Step 2: Transcribe all segments
     let _ = window.emit(
@@ -1238,7 +1303,19 @@ pub async fn run_full_transcription_pipeline(
         speaker_diarization: request.speaker_diarization,
     };
 
+    let _ = window.emit("pipeline-stage", PipelineStageEvent {
+        stage: "transcription".to_string(),
+        status: "started".to_string(),
+        message: format!("Транскрибирование {} сегментов...", audio_result.segments.len()),
+    });
+
     let transcription_result = transcribe_segments(window.clone(), transcribe_request).await?;
+
+    let _ = window.emit("pipeline-stage", PipelineStageEvent {
+        stage: "transcription".to_string(),
+        status: "completed".to_string(),
+        message: format!("Транскрибировано {} сегментов", transcription_result.transcriptions.len()),
+    });
 
     // Step 3: Merge and export
     let _ = window.emit(
@@ -1248,6 +1325,12 @@ pub async fn run_full_transcription_pipeline(
             message: "Объединение и экспорт...".to_string(),
         },
     );
+
+    let _ = window.emit("pipeline-stage", PipelineStageEvent {
+        stage: "merging".to_string(),
+        status: "started".to_string(),
+        message: "Объединение и экспорт...".to_string(),
+    });
 
     let file_paths: Vec<String> = transcription_result
         .transcriptions
@@ -1273,6 +1356,12 @@ pub async fn run_full_transcription_pipeline(
         .and_then(|v| v.as_str())
         .unwrap_or("unknown")
         .to_string();
+
+    let _ = window.emit("pipeline-stage", PipelineStageEvent {
+        stage: "merging".to_string(),
+        status: "completed".to_string(),
+        message: format!("Сохранено: {}", final_output),
+    });
 
     // Step 4: Complete
     let _ = window.emit(
