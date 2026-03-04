@@ -99,7 +99,7 @@ npm run tauri:build
 ### Расположение FFmpeg
 - **Windows**: `%APPDATA%/TranscriptionAssistant/ffmpeg/`
 - **macOS**: `~/Library/Application Support/TranscriptionAssistant/ffmpeg/`
-- **Linux**: `~/.local/share/TranscriptionAssistant/ffmpeg/`
+- **Linux**: `~/.config/transcription-assistant/ffmpeg/`
 
 ## Технические детали
 

@@ -129,27 +129,29 @@ impl TranscriptionMerger {
     }
 
     fn looks_like_srt(&self, content: &str) -> bool {
-        let srt_pattern =
-            Regex::new(r"\d+\s*\n\d{2}:\d{2}:\d{2}[,\.]\d{3} --> \d{2}:\d{2}:\d{2}[,\.]\d{3}")
-                .unwrap();
-        srt_pattern.is_match(content)
+        lazy_static::lazy_static! {
+            static ref SRT_PATTERN: Regex =
+                Regex::new(r"\d+\s*\n\d{2}:\d{2}:\d{2}[,\.]\d{3} --> \d{2}:\d{2}:\d{2}[,\.]\d{3}")
+                    .unwrap();
+        }
+        SRT_PATTERN.is_match(content)
     }
 
     fn extract_sequence_number(&self, filename: &str) -> Option<usize> {
-        let patterns = [
-            r"(\d+)", // Any number
-            r"chunk[_-]?(\d+)",
-            r"part[_-]?(\d+)",
-            r"segment[_-]?(\d+)",
-        ];
+        lazy_static::lazy_static! {
+            static ref SEQ_PATTERNS: Vec<Regex> = vec![
+                Regex::new(r"chunk[_-]?(\d+)").unwrap(),
+                Regex::new(r"part[_-]?(\d+)").unwrap(),
+                Regex::new(r"segment[_-]?(\d+)").unwrap(),
+                Regex::new(r"(\d+)").unwrap(), // fallback: any number
+            ];
+        }
 
-        for pattern in patterns {
-            if let Ok(regex) = Regex::new(pattern) {
-                if let Some(captures) = regex.captures(filename) {
-                    if let Some(num_str) = captures.get(1) {
-                        if let Ok(num) = num_str.as_str().parse::<usize>() {
-                            return Some(num);
-                        }
+        for regex in SEQ_PATTERNS.iter() {
+            if let Some(captures) = regex.captures(filename) {
+                if let Some(num_str) = captures.get(1) {
+                    if let Ok(num) = num_str.as_str().parse::<usize>() {
+                        return Some(num);
                     }
                 }
             }
@@ -593,6 +595,15 @@ mod tests {
     fn test_extract_sequence_number_no_number() {
         let m = default_merger();
         assert_eq!(m.extract_sequence_number("notes.txt"), None);
+    }
+
+    #[test]
+    fn test_extract_sequence_number_specific_patterns_first() {
+        let m = default_merger();
+        // Specific patterns should match before the generic digit pattern
+        assert_eq!(m.extract_sequence_number("session2_chunk_07.txt"), Some(7));
+        assert_eq!(m.extract_sequence_number("2024_part_03.srt"), Some(3));
+        assert_eq!(m.extract_sequence_number("v2_segment_11.txt"), Some(11));
     }
 
     // --- parse_srt_timestamp ---

@@ -33,17 +33,13 @@ impl Default for ProcessingOptions {
 
 pub struct AudioProcessor {
     ffmpeg_manager: FFmpegManager,
-    output_dir: Option<PathBuf>,
 }
 
 impl AudioProcessor {
     pub fn new() -> Result<Self> {
         let ffmpeg_manager = FFmpegManager::new()?;
 
-        Ok(Self {
-            ffmpeg_manager,
-            output_dir: None,
-        })
+        Ok(Self { ffmpeg_manager })
     }
 
     pub async fn initialize(&self) -> Result<()> {
@@ -59,60 +55,8 @@ impl AudioProcessor {
         options: ProcessingOptions,
         progress_callback: impl Fn(f32, String) + Clone,
     ) -> Result<Vec<AudioChunk>> {
-        println!("Starting audio processing for: {}", input_path);
-        progress_callback(0.0, "Анализ аудиофайла...".to_string());
-
-        // Get file info
-        let (_duration_str, total_duration) = self.ffmpeg_manager.get_file_info(input_path).await?;
-        println!("Total duration: {} seconds", total_duration);
-
-        if total_duration == 0.0 {
-            return Err(anyhow!("Could not determine file duration"));
-        }
-
-        // Create output directory next to the source file
-        let input_path_buf = Path::new(input_path);
-        let output_dir = if let Some(parent) = input_path_buf.parent() {
-            let file_stem = input_path_buf
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy();
-            parent.join(format!("{}_segments", file_stem))
-        } else {
-            Path::new(".").join("audio_segments")
-        };
-
-        fs::create_dir_all(&output_dir).await?;
-        println!("Created output directory: {:?}", output_dir);
-
-        progress_callback(10.0, "Планирование разделения аудио...".to_string());
-
-        let chunks = if options.use_silence_detection {
-            println!("Using silence detection for splitting");
-            self.split_by_silence(
-                input_path,
-                &options,
-                total_duration,
-                &output_dir,
-                progress_callback.clone(),
-            )
-            .await?
-        } else {
-            println!("Using time-based splitting");
-            self.split_by_time(
-                input_path,
-                &options,
-                total_duration,
-                &output_dir,
-                progress_callback.clone(),
-            )
-            .await?
-        };
-
-        println!("Created {} chunks", chunks.len());
-        progress_callback(100.0, "Обработка аудио завершена!".to_string());
-
-        Ok(chunks)
+        self.process_audio_file_impl(input_path, None, options, progress_callback)
+            .await
     }
 
     pub async fn process_audio_file_to_directory(
@@ -122,13 +66,20 @@ impl AudioProcessor {
         options: ProcessingOptions,
         progress_callback: impl Fn(f32, String) + Clone,
     ) -> Result<Vec<AudioChunk>> {
-        println!(
-            "Starting audio processing for: {} to directory: {:?}",
-            input_path, target_directory
-        );
+        self.process_audio_file_impl(input_path, Some(target_directory), options, progress_callback)
+            .await
+    }
+
+    async fn process_audio_file_impl(
+        &self,
+        input_path: &str,
+        target_directory: Option<&Path>,
+        options: ProcessingOptions,
+        progress_callback: impl Fn(f32, String) + Clone,
+    ) -> Result<Vec<AudioChunk>> {
+        println!("Starting audio processing for: {}", input_path);
         progress_callback(0.0, "Анализ аудиофайла...".to_string());
 
-        // Get file info
         let (_duration_str, total_duration) = self.ffmpeg_manager.get_file_info(input_path).await?;
         println!("Total duration: {} seconds", total_duration);
 
@@ -136,9 +87,23 @@ impl AudioProcessor {
             return Err(anyhow!("Could not determine file duration"));
         }
 
-        // Use the provided target directory instead of creating one
-        fs::create_dir_all(target_directory).await?;
-        println!("Using target directory: {:?}", target_directory);
+        let output_dir = if let Some(dir) = target_directory {
+            dir.to_path_buf()
+        } else {
+            let input_path_buf = Path::new(input_path);
+            if let Some(parent) = input_path_buf.parent() {
+                let file_stem = input_path_buf
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                parent.join(format!("{}_segments", file_stem))
+            } else {
+                Path::new(".").join("audio_segments")
+            }
+        };
+
+        fs::create_dir_all(&output_dir).await?;
+        println!("Using output directory: {:?}", output_dir);
 
         progress_callback(10.0, "Планирование разделения аудио...".to_string());
 
@@ -148,7 +113,7 @@ impl AudioProcessor {
                 input_path,
                 &options,
                 total_duration,
-                target_directory,
+                &output_dir,
                 progress_callback.clone(),
             )
             .await?
@@ -158,7 +123,7 @@ impl AudioProcessor {
                 input_path,
                 &options,
                 total_duration,
-                target_directory,
+                &output_dir,
                 progress_callback.clone(),
             )
             .await?
@@ -386,7 +351,9 @@ impl AudioProcessor {
             "-ac",
             "2", // Keep stereo
             "-y",
-            output_path.to_str().unwrap(),
+            output_path
+                .to_str()
+                .ok_or_else(|| anyhow!("Output path contains invalid UTF-8"))?,
         ]);
 
         #[cfg(target_os = "windows")]
@@ -410,9 +377,8 @@ fn extract_time_from_silence_line(line: &str) -> Option<String> {
     // Parse lines like: "[silencedetect @ 0x...] silence_end: 123.456 | silence_duration: 2.345"
     if let Some(pos) = line.find("silence_end: ") {
         let after_label = &line[pos + 13..];
-        if let Some(end_pos) = after_label.find(' ') {
-            return Some(after_label[..end_pos].to_string());
-        }
+        let end_pos = after_label.find(' ').unwrap_or(after_label.len());
+        return Some(after_label[..end_pos].to_string());
     }
     None
 }
@@ -439,6 +405,15 @@ mod tests {
     #[test]
     fn test_extract_time_from_silence_line_empty() {
         assert_eq!(extract_time_from_silence_line(""), None);
+    }
+
+    #[test]
+    fn test_extract_time_from_silence_line_no_trailing_space() {
+        let line = "[silencedetect @ 0x5555] silence_end: 99.123";
+        assert_eq!(
+            extract_time_from_silence_line(line),
+            Some("99.123".to_string())
+        );
     }
 
     #[test]

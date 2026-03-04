@@ -355,10 +355,11 @@ mod tests {
     #[test]
     fn test_context_manager_truncation() {
         let mut cm = ContextManager::new(10);
-        cm.update_context("This is a longer string that exceeds the limit".to_string());
+        let original = "This is a longer string that exceeds the limit";
+        cm.update_context(original.to_string());
         let ctx = cm.get_context().unwrap();
-        assert!(ctx.len() <= 46); // original length
-        assert!(ctx.len() >= 10); // at least max_context_length
+        assert!(ctx.len() < original.len(), "Context should be truncated");
+        assert!(ctx.len() <= 11, "Should be near max_context_length (allowing for char boundary)");
     }
 
     #[test]
@@ -395,10 +396,11 @@ mod tests {
             tokens_used: 10,
             chunk_index: 0,
         };
+        let original_len = chunk.text.len();
         let tail = chunk.get_context_tail(20);
-        assert!(tail.len() <= 44); // can't be longer than original
-        // Should break at word boundary
-        assert!(!tail.starts_with("he")); // shouldn't start mid-word
+        assert!(tail.len() < original_len, "Tail should be shorter than original");
+        assert!(tail.len() <= 25, "Tail should be roughly max_chars or less");
+        assert!(chunk.text.contains(tail.trim()), "Tail should be a substring of original");
     }
 
     // --- TranscriptionOptions default ---

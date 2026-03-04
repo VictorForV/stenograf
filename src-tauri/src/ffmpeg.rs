@@ -32,18 +32,7 @@ impl FFmpegManager {
     }
 
     pub async fn ensure_ffmpeg_available(&self) -> Result<()> {
-        if self.is_ffmpeg_available().await {
-            return Ok(());
-        }
-
-        // Try to find system FFmpeg first
-        if self.find_system_ffmpeg().is_some() {
-            return Ok(());
-        }
-
-        // Download and install FFmpeg without progress (for backward compatibility)
-        self.download_ffmpeg_internal(None).await?;
-        Ok(())
+        self.ensure_ffmpeg_available_with_progress(None).await
     }
 
     pub async fn ensure_ffmpeg_available_with_progress(
@@ -59,7 +48,7 @@ impl FFmpegManager {
             return Ok(());
         }
 
-        // Download and install FFmpeg with progress
+        // Download and install FFmpeg
         self.download_ffmpeg_internal(window).await?;
         Ok(())
     }
@@ -319,11 +308,11 @@ impl FFmpegManager {
                         std::fs::set_permissions(target_path, perms)?;
                     }
 
-                    break;
+                    return Ok(());
                 }
             }
 
-            Ok(())
+            Err(anyhow!("ffmpeg binary not found in zip archive"))
         }
     }
 
@@ -388,18 +377,7 @@ impl FFmpegManager {
         let stderr_str = String::from_utf8_lossy(&output.stderr);
         println!("Alternative FFmpeg output: {}", stderr_str);
 
-        if let Some(duration_line) = stderr_str
-            .lines()
-            .find(|line| line.trim().contains("Duration:"))
-        {
-            if let Some(duration_part) = duration_line.split("Duration:").nth(1) {
-                if let Some(time_part) = duration_part.split(',').next() {
-                    return Ok(parse_duration_string(time_part.trim()).unwrap_or(0.0));
-                }
-            }
-        }
-
-        Ok(0.0)
+        Ok(parse_duration_from_output(&stderr_str).unwrap_or(0.0))
     }
 }
 
