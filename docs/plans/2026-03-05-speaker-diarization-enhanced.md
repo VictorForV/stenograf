@@ -59,25 +59,25 @@ documentation and recommended practices.
 **Files:**
 - Modify: `src-tauri/src/gemini/transcription.rs`
 
-- [ ] Add method `build_system_instruction(&self) -> Option<String>` that returns a professional transcriptionist system instruction when `speaker_diarization` is true (persona: accurate transcription, speaker identification, clean output)
-- [ ] Replace the single-line diarization prompt in `build_prompt()` with a comprehensive instruction block covering:
+- [x] Add method `build_system_instruction(&self) -> Option<String>` that returns a professional transcriptionist system instruction when `speaker_diarization` is true (persona: accurate transcription, speaker identification, clean output)
+- [x] Replace the single-line diarization prompt in `build_prompt()` with a comprehensive instruction block covering:
     - Speaker identification by voice characteristics
     - Using actual names when speakers address each other, otherwise "Спикер 1", "Спикер 2" etc.
     - New line on speaker change, format: "Speaker Name: text"
     - Consistent speaker labels across the segment
     - When context from previous chunk exists - maintain same speaker labels
-- [ ] Add filler word and hesitation removal instructions to the diarization prompt block:
+- [x] Add filler word and hesitation removal instructions to the diarization prompt block:
     - Remove filler words (эм, ээ, ну, вот, как бы, типа, значит, то есть, короче, um, uh, hmm, like, you know)
     - Remove false starts, self-corrections (keep corrected version)
     - Remove stutters and word repetitions
     - Use punctuation to indicate natural pauses instead
-- [ ] In `process_chunk()`, call `build_system_instruction()` and pass result into TranscriptionRequest
-- [ ] Write tests:
+- [x] In `process_chunk()`, call `build_system_instruction()` and pass result into TranscriptionRequest
+- [x] Write tests:
     - Test that `build_prompt()` with `speaker_diarization: true` includes speaker identification instructions and filler removal instructions
     - Test that `build_prompt()` with `speaker_diarization: false` does NOT include these instructions
     - Test that `build_system_instruction()` returns Some when diarization is on, None when off
     - Test that diarization prompt includes context continuity instructions when previous context exists
-- [ ] Run project test suite - must pass before task 4
+- [x] Run project test suite - must pass before task 4
 
 ### Task 4: Verify acceptance criteria
 

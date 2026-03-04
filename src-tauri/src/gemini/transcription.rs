@@ -292,6 +292,9 @@ impl TranscriptionEngine {
         // Determine MIME type based on file extension
         let mime_type = self.determine_mime_type(&chunk.path)?;
 
+        // Build system instruction for diarization
+        let system_instruction = self.build_system_instruction();
+
         // Create request
         let request = TranscriptionRequest {
             audio_data,
@@ -299,7 +302,7 @@ impl TranscriptionEngine {
             prompt,
             temperature: self.options.temperature,
             max_output_tokens: 16384, // Increased for longer audio segments (30 min chunks)
-            system_instruction: None,
+            system_instruction,
         };
 
         // Send to Gemini API with retry logic
@@ -337,10 +340,43 @@ impl TranscriptionEngine {
             prompt.push_str("Include timestamps in format [HH:MM:SS.mmm] at the beginning of each sentence or significant pause. ");
         }
 
-        // Speaker diarization
+        // Speaker diarization with comprehensive instructions
         if self.options.speaker_diarization {
+            prompt.push_str("\n\nИДЕНТИФИКАЦИЯ СПИКЕРОВ:\n");
             prompt.push_str(
-                "If multiple speakers are present, identify them as Speaker 1, Speaker 2, etc. ",
+                "- Различай спикеров по характеристикам голоса (тембр, высота, темп, манера речи).\n",
+            );
+            prompt.push_str(
+                "- Если спикеры обращаются друг к другу по имени — используй реальные имена.\n",
+            );
+            prompt.push_str(
+                "- Если имена неизвестны — используй \"Спикер 1\", \"Спикер 2\" и т.д.\n",
+            );
+            prompt.push_str(
+                "- Каждая смена спикера — новая строка в формате: \"Имя спикера: текст\"\n",
+            );
+            prompt.push_str(
+                "- Сохраняй одинаковые метки спикеров на протяжении всего сегмента.\n",
+            );
+
+            // Context continuity for multi-chunk processing
+            if context.is_some() {
+                prompt.push_str(
+                    "- В предыдущем сегменте уже были определены спикеры — \
+                     сохраняй те же метки и имена для тех же голосов.\n",
+                );
+            }
+
+            prompt.push_str("\nОЧИСТКА РЕЧИ:\n");
+            prompt.push_str(
+                "- Удаляй слова-паразиты: эм, ээ, ну, вот, как бы, типа, значит, то есть, короче, um, uh, hmm, like, you know.\n",
+            );
+            prompt.push_str(
+                "- Удаляй фальстарты и самоисправления (оставляй только исправленную версию).\n",
+            );
+            prompt.push_str("- Удаляй заикания и повторы слов.\n");
+            prompt.push_str(
+                "- Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n",
             );
         }
 
@@ -481,6 +517,20 @@ impl TranscriptionEngine {
 
     pub fn reset_context(&mut self) {
         self.context_manager.clear_context();
+    }
+
+    fn build_system_instruction(&self) -> Option<String> {
+        if !self.options.speaker_diarization {
+            return None;
+        }
+
+        Some(
+            "Ты — профессиональный транскрибатор аудио с многолетним опытом. \
+             Твоя задача — создавать точные, чистые транскрипции с правильной идентификацией спикеров. \
+             Ты внимателен к деталям, различаешь голоса по характеристикам (тембр, высота, манера речи) \
+             и создаёшь последовательную, легко читаемую расшифровку."
+                .to_string(),
+        )
     }
 }
 
@@ -631,5 +681,115 @@ mod tests {
             normalize_gemini_timestamps("[01:12:600] Он сказал [что-то] важное", None),
             "[00:01:12.600] Он сказал [что-то] важное"
         );
+    }
+
+    // --- Helper for TranscriptionEngine tests ---
+
+    fn make_engine(speaker_diarization: bool) -> TranscriptionEngine {
+        // GeminiClient::new is async; we construct one using a runtime just for testing
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let client = rt
+            .block_on(GeminiClient::new(
+                "test-key".to_string(),
+                GeminiModel::Flash25,
+            ))
+            .unwrap();
+        let options = TranscriptionOptions {
+            speaker_diarization,
+            ..Default::default()
+        };
+        TranscriptionEngine::new(client, options)
+    }
+
+    fn make_chunk(start: f64, end: f64) -> AudioChunk {
+        AudioChunk {
+            path: std::path::PathBuf::from("/tmp/test.wav"),
+            start_time: start,
+            end_time: end,
+            duration: end - start,
+            index: 0,
+        }
+    }
+
+    // --- build_system_instruction ---
+
+    #[test]
+    fn test_build_system_instruction_diarization_on() {
+        let engine = make_engine(true);
+        let instruction = engine.build_system_instruction();
+        assert!(instruction.is_some());
+        let text = instruction.unwrap();
+        assert!(text.contains("транскрибатор"));
+        assert!(text.contains("спикер"));
+    }
+
+    #[test]
+    fn test_build_system_instruction_diarization_off() {
+        let engine = make_engine(false);
+        assert!(engine.build_system_instruction().is_none());
+    }
+
+    // --- build_prompt with diarization ---
+
+    #[test]
+    fn test_build_prompt_diarization_on_includes_speaker_instructions() {
+        let engine = make_engine(true);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+
+        // Speaker identification instructions
+        assert!(prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
+        assert!(prompt.contains("Спикер 1"));
+        assert!(prompt.contains("тембр"));
+        assert!(prompt.contains("Имя спикера: текст"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_on_includes_filler_removal() {
+        let engine = make_engine(true);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+
+        // Filler word removal instructions
+        assert!(prompt.contains("ОЧИСТКА РЕЧИ"));
+        assert!(prompt.contains("слова-паразиты"));
+        assert!(prompt.contains("эм"));
+        assert!(prompt.contains("like"));
+        assert!(prompt.contains("фальстарты"));
+        assert!(prompt.contains("заикания"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_off_no_speaker_instructions() {
+        let engine = make_engine(false);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+
+        assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
+        assert!(!prompt.contains("ОЧИСТКА РЕЧИ"));
+        assert!(!prompt.contains("Спикер 1"));
+        assert!(!prompt.contains("слова-паразиты"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_with_context_includes_continuity() {
+        let engine = make_engine(true);
+        let chunk = make_chunk(30.0, 60.0);
+        let context = "Спикер 1: Привет, как дела?".to_string();
+        let prompt = engine.build_prompt(&chunk, Some(&context));
+
+        // Should include context continuity instruction for speaker labels
+        assert!(prompt.contains("предыдущем сегменте"));
+        assert!(prompt.contains("те же метки"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_without_context_no_continuity() {
+        let engine = make_engine(true);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+
+        // Should NOT include context continuity instruction when no previous context
+        assert!(!prompt.contains("предыдущем сегменте"));
     }
 }
