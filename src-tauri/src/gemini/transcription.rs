@@ -1,6 +1,8 @@
 use super::client::{GeminiClient, TranscriptionRequest, TranscriptionResponse};
 use super::models::*;
 use anyhow::{anyhow, Result};
+use lazy_static::lazy_static;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -121,6 +123,148 @@ pub struct AudioChunk {
     pub end_time: f64,
     pub duration: f64,
     pub index: usize,
+}
+
+// --- Shared timestamp normalization and extraction helpers ---
+
+lazy_static! {
+    // Matches [A:B:C] where A, B are digits and C is 1-3 digits (potential Gemini colon-ms)
+    static ref GEMINI_COLON_MS_RE: Regex =
+        Regex::new(r"\[(\d{1,2}):(\d{2}):(\d{1,3})\]").unwrap();
+
+    // Matches already-canonical [HH:MM:SS.mmm] or [HH:MM:SS,mmm]
+    static ref CANONICAL_TS_RE: Regex =
+        Regex::new(r"\[\d{2}:\d{2}:\d{2}[.,]\d{3}\]").unwrap();
+
+    // For extraction: [HH:MM:SS.mmm] followed by text
+    static ref EXTRACT_TS_RE: Regex =
+        Regex::new(r"\[(\d{2}):(\d{2}):(\d{2})\.(\d{3})\]\s*(.+)").unwrap();
+}
+
+/// Normalize Gemini's inconsistent timestamp formats to canonical `[HH:MM:SS.mmm]`.
+///
+/// Uses a two-pass strategy:
+/// 1. Detect whether text contains any unambiguous Gemini colon-ms timestamps.
+/// 2. Normalize each timestamp using the rule set from the plan.
+///
+/// `max_expected_seconds`: chunk duration hint for resolving ambiguous `[A:B:CC]` forms.
+pub(crate) fn normalize_gemini_timestamps(text: &str, max_expected_seconds: Option<f64>) -> String {
+    // Pass 1: detect unambiguous Gemini colon-ms timestamps in the whole text
+    let has_unambiguous_gemini = text.lines().any(|line| {
+        // Skip lines that already have canonical timestamps
+        if CANONICAL_TS_RE.is_match(line) {
+            return false;
+        }
+        if let Some(caps) = GEMINI_COLON_MS_RE.captures(line) {
+            let c_str = &caps[3];
+            let c_len = c_str.len();
+            if c_len == 1 || c_len == 3 {
+                return true; // Unambiguous: 1-digit or 3-digit ms
+            }
+            if c_len == 2 {
+                if let Ok(c_val) = c_str.parse::<u32>() {
+                    if c_val > 59 {
+                        return true; // Unambiguous: 2-digit value > 59
+                    }
+                }
+            }
+        }
+        false
+    });
+
+    // Pass 2: normalize each line
+    let mut result_lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        // If line already has a canonical timestamp, keep it
+        if CANONICAL_TS_RE.is_match(line) {
+            result_lines.push(line.to_string());
+            continue;
+        }
+
+        if let Some(caps) = GEMINI_COLON_MS_RE.captures(line) {
+            let a: u32 = caps[1].parse().unwrap_or(0);
+            let b: u32 = caps[2].parse().unwrap_or(0);
+            let c_str = &caps[3];
+            let c_len = c_str.len();
+            let c_val: u32 = c_str.parse().unwrap_or(0);
+
+            let is_unambiguous_gemini = c_len == 1 || c_len == 3 || (c_len == 2 && c_val > 59);
+
+            let should_treat_as_gemini = if is_unambiguous_gemini {
+                true
+            } else if c_len == 2 && c_val <= 59 {
+                // Ambiguous: could be HH:MM:SS or MM:SS:ms
+                let hh_mm_ss_seconds = (a * 3600 + b * 60 + c_val) as f64;
+                let mm_ss_ms_seconds = (a * 60 + b) as f64 + (c_val * 10) as f64 / 1000.0;
+
+                if has_unambiguous_gemini {
+                    true
+                } else if let Some(max_secs) = max_expected_seconds {
+                    hh_mm_ss_seconds > max_secs + 1.0 && mm_ss_ms_seconds <= max_secs + 1.0
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if should_treat_as_gemini {
+                // Convert MM:SS:ms -> HH:MM:SS.mmm
+                let minutes = a;
+                let seconds = b;
+                let ms = match c_len {
+                    1 => c_val * 100, // "0" -> 000, but represented as 0*100=0 -> format as 000
+                    2 => c_val * 10,  // "05" -> 050, "60" -> 600
+                    3 => c_val,       // "600" -> 600
+                    _ => 0,
+                };
+                let total_seconds = minutes * 60 + seconds;
+                let hh = total_seconds / 3600;
+                let mm = (total_seconds % 3600) / 60;
+                let ss = total_seconds % 60;
+                let canonical = format!("[{:02}:{:02}:{:02}.{:03}]", hh, mm, ss, ms);
+
+                // Replace just the timestamp portion in the line
+                let match_range = caps.get(0).unwrap();
+                let mut new_line = String::new();
+                new_line.push_str(&line[..match_range.start()]);
+                new_line.push_str(&canonical);
+                new_line.push_str(&line[match_range.end()..]);
+                result_lines.push(new_line);
+            } else {
+                result_lines.push(line.to_string());
+            }
+        } else {
+            result_lines.push(line.to_string());
+        }
+    }
+
+    result_lines.join("\n")
+}
+
+/// Extract timestamps from text that has already been normalized to canonical `[HH:MM:SS.mmm]`.
+/// Returns `Vec<Timestamp>` with `end = start + 5.0` as placeholder (matching existing behavior).
+pub(crate) fn extract_timestamps_from_text(text: &str) -> Vec<Timestamp> {
+    let mut timestamps = Vec::new();
+    for line in text.lines() {
+        if let Some(caps) = EXTRACT_TS_RE.captures(line) {
+            let hours: u32 = caps[1].parse().unwrap_or(0);
+            let minutes: u32 = caps[2].parse().unwrap_or(0);
+            let seconds: u32 = caps[3].parse().unwrap_or(0);
+            let milliseconds: u32 = caps[4].parse().unwrap_or(0);
+            let text = caps[5].to_string();
+
+            let start = (hours * 3600 + minutes * 60 + seconds) as f64
+                + milliseconds as f64 / 1000.0;
+
+            timestamps.push(Timestamp {
+                start,
+                end: start + 5.0,
+                text,
+            });
+        }
+    }
+    timestamps
 }
 
 impl TranscriptionEngine {
@@ -424,13 +568,63 @@ mod tests {
         assert_eq!(opts.context_window, 500);
     }
 
-    // --- determine_mime_type ---
-    // Note: determine_mime_type requires a TranscriptionEngine instance which needs a GeminiClient.
-    // We test the logic indirectly through known file extensions since the function is private.
+    // --- normalize_gemini_timestamps / extract_timestamps_from_text ---
 
-    // --- clean_transcription_text ---
-    // Also private, but we can test the patterns it handles.
+    #[test]
+    fn test_normalize_unambiguous_gemini_3digit() {
+        assert_eq!(
+            normalize_gemini_timestamps("[01:12:600] Привет", None),
+            "[00:01:12.600] Привет"
+        );
+    }
 
-    // --- adjust_timestamps ---
-    // Also private, but we verify the offset logic through ChunkTranscription.
+    #[test]
+    fn test_normalize_unambiguous_gemini_1digit() {
+        assert_eq!(
+            normalize_gemini_timestamps("[01:42:0] Текст", None),
+            "[00:01:42.000] Текст"
+        );
+    }
+
+    #[test]
+    fn test_normalize_ambiguous_two_digit_when_response_is_clearly_gemini() {
+        let input = "[00:03:300] Первая\n[00:12:00] Вторая";
+        let expected = "[00:00:03.300] Первая\n[00:00:12.000] Вторая";
+        assert_eq!(normalize_gemini_timestamps(input, None), expected);
+    }
+
+    #[test]
+    fn test_normalize_ambiguous_two_digit_with_chunk_duration_hint() {
+        assert_eq!(
+            normalize_gemini_timestamps("[00:12:00] Текст", Some(30.0)),
+            "[00:00:12.000] Текст"
+        );
+    }
+
+    #[test]
+    fn test_normalize_ambiguous_two_digit_without_context_preserves_legacy_hh_mm_ss() {
+        assert_eq!(
+            normalize_gemini_timestamps("[00:00:05] Hello", None),
+            "[00:00:05] Hello"
+        );
+    }
+
+    #[test]
+    fn test_extract_timestamps_from_normalized_text() {
+        let text = "[00:00:03.300] Первая\n[00:00:12.000] Вторая";
+        let timestamps = extract_timestamps_from_text(text);
+        assert_eq!(timestamps.len(), 2);
+        assert!((timestamps[0].start - 3.3).abs() < 0.001);
+        assert_eq!(timestamps[0].text, "Первая");
+        assert!((timestamps[1].start - 12.0).abs() < 0.001);
+        assert_eq!(timestamps[1].text, "Вторая");
+    }
+
+    #[test]
+    fn test_normalize_preserves_non_timestamp_brackets() {
+        assert_eq!(
+            normalize_gemini_timestamps("[01:12:600] Он сказал [что-то] важное", None),
+            "[00:01:12.600] Он сказал [что-то] важное"
+        );
+    }
 }
