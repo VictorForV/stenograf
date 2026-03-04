@@ -811,13 +811,24 @@ pub async fn transcribe_segments(
             },
         );
 
+        // Parse segment duration from string (format like "1800.0s")
+        let duration = match segment.duration.trim_end_matches('s').parse::<f64>() {
+            Ok(value) => value,
+            Err(e) => {
+                let error = format!("Invalid segment duration '{}': {}", segment.duration, e);
+                log::warn!("Skipping segment {}: {}", index, error);
+                failed_segments.push(FailedSegment { index, error });
+                continue;
+            }
+        };
+
         // Create audio chunk for processing
         let audio_chunk = crate::gemini::transcription::AudioChunk {
             path: PathBuf::from(&segment.path),
             index,
             start_time: segment.start_time,
-            end_time: segment.start_time + 30.0,
-            duration: 30.0, // Default duration
+            end_time: segment.start_time + duration,
+            duration,
         };
 
         match engine.process_chunk(&audio_chunk, |_progress| {}).await {
