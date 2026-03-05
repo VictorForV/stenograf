@@ -373,7 +373,11 @@ class App {
 
     // Transcribe summary
     const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
-    const modelLabel = this.getModelShortLabel(modelSelect.value);
+    const customModelInput = document.getElementById('customModelInput') as HTMLInputElement;
+    const modelId = modelSelect.value === 'custom'
+      ? (customModelInput.value.trim() || 'custom')
+      : modelSelect.value;
+    const modelLabel = this.getModelShortLabel(modelId);
     const langSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
     const langLabel = langSelect.options[langSelect.selectedIndex]?.text || 'авто';
     const timestamps = (document.getElementById('includeTimestamps') as HTMLInputElement).checked;
@@ -654,6 +658,13 @@ class App {
     const modelSelectEl = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
     const customModelInputEl = document.getElementById('customModelInput') as HTMLInputElement;
     const model = modelSelectEl.value === 'custom' ? customModelInputEl.value.trim() : modelSelectEl.value;
+
+    if (!model) {
+      btn.disabled = false;
+      this.state.isPipelineRunning = false;
+      alert('Введите ID модели в поле Custom model');
+      return;
+    }
 
     const langSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
     const langInput = document.getElementById('transcribeLanguageInput') as HTMLInputElement;

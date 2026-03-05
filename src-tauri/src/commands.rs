@@ -918,12 +918,13 @@ pub async fn transcribe_segments(
         match engine.process_chunk(&audio_chunk, |_progress| {}).await {
             Ok(result) => {
                 let result_text_len = result.text.len();
+                let result_text_chars = result.text.chars().count();
                 let result_tokens_used = result.tokens_used;
                 let mut transcript_path = PathBuf::from(&segment.path);
                 transcript_path.set_extension("txt");
 
-                // Accumulate token usage
-                let estimated_completion = (result_text_len as u32) / 4;
+                // Accumulate token usage (use char count, not byte count, for better estimates with non-ASCII text)
+                let estimated_completion = (result_text_chars as u32) / 4;
                 let estimated_prompt = result_tokens_used.saturating_sub(estimated_completion);
                 total_prompt_tokens += estimated_prompt;
                 total_completion_tokens += estimated_completion;
@@ -966,12 +967,7 @@ pub async fn transcribe_segments(
                             "transcription-usage-update",
                             UsageUpdateEvent {
                                 total_tokens: total_prompt_tokens + total_completion_tokens,
-                                estimated_cost_usd: {
-                                    let pricing = model.pricing();
-                                    let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
-                                    (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
-                                        + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m
-                                },
+                                estimated_cost_usd: model.pricing().estimate_cost(total_prompt_tokens, total_completion_tokens),
                                 chunks_completed: transcriptions.len(),
                                 chunks_total: total_segments,
                             },
@@ -1038,18 +1034,16 @@ pub async fn transcribe_segments(
         format!("Successfully transcribed {} segments", transcriptions_count)
     };
 
-    let usage_summary = {
+    let usage_summary = if total_prompt_tokens + total_completion_tokens > 0 {
         let total = total_prompt_tokens + total_completion_tokens;
-        let pricing = model.pricing();
-        let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
-        let cost = (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
-                 + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m;
         Some(crate::gemini::models::UsageSummary {
             prompt_tokens: total_prompt_tokens,
             completion_tokens: total_completion_tokens,
             total_tokens: total,
-            estimated_cost_usd: cost,
+            estimated_cost_usd: model.pricing().estimate_cost(total_prompt_tokens, total_completion_tokens),
         })
+    } else {
+        None
     };
 
     Ok(TranscribeSegmentsResponse {

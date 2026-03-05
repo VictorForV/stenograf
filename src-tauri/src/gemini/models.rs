@@ -21,6 +21,14 @@ pub struct ModelPricing {
     pub output_per_m: f64,
 }
 
+impl ModelPricing {
+    pub fn estimate_cost(&self, prompt_tokens: u32, completion_tokens: u32) -> f64 {
+        let input_rate = self.input_audio_per_m.unwrap_or(self.input_text_per_m);
+        (prompt_tokens as f64 / 1_000_000.0) * input_rate
+            + (completion_tokens as f64 / 1_000_000.0) * self.output_per_m
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSummary {

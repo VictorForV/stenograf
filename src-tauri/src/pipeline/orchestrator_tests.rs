@@ -23,24 +23,38 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_model() {
+    fn test_model_resolution_via_from_id() {
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-2.5-flash"),
+            GeminiModel::from_id("gemini-2.5-flash"),
             GeminiModel::Flash25
         ));
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-2.0-flash"),
-            GeminiModel::Flash20
+            GeminiModel::from_id("gemini-2.5-flash-lite"),
+            GeminiModel::Flash25Lite
         ));
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-2.0-flash-8b"),
-            GeminiModel::Flash20_8B
+            GeminiModel::from_id("gemini-2.5-pro"),
+            GeminiModel::Pro25
         ));
 
         // Test backward compatibility
         assert!(matches!(
-            TranscriptionPipeline::resolve_model("gemini-1.5-flash"),
+            GeminiModel::from_id("gemini-2.0-flash"),
             GeminiModel::Flash25
+        ));
+        assert!(matches!(
+            GeminiModel::from_id("gemini-2.0-flash-8b"),
+            GeminiModel::Flash25Lite
+        ));
+        assert!(matches!(
+            GeminiModel::from_id("gemini-1.5-flash"),
+            GeminiModel::Flash25
+        ));
+
+        // Test custom model
+        assert!(matches!(
+            GeminiModel::from_id("my-custom-model"),
+            GeminiModel::Custom(_)
         ));
     }
 
@@ -71,11 +85,11 @@ mod tests {
         assert_eq!(TranscriptionPipeline::format_timestamp(3661.123), "01:01:01.123");
     }
 
-    #[tokio::test]
-    async fn test_pipeline_creation() {
-        let pipeline = TranscriptionPipeline::new();
-        // Basic creation test - ensure no panic
-        assert!(std::mem::size_of_val(&pipeline) > 0);
+    #[test]
+    fn test_pipeline_default_config() {
+        let config = PipelineConfig::default();
+        // Verify the default model matches the current recommended model
+        assert!(matches!(GeminiModel::from_id(&config.model), GeminiModel::Flash25));
     }
 
     #[test]

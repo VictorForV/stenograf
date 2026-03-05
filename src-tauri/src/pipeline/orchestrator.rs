@@ -3,7 +3,6 @@ use super::stages::{PipelineEvent, TranscriptionFile};
 use crate::audio::{AudioProcessor, ProcessingOptions};
 use crate::gemini::models::{Language, OutputFormat, PunctuationMode};
 use crate::gemini::transcription::AudioChunk as GeminiAudioChunk;
-use crate::gemini::models::UsageSummary;
 use crate::gemini::{
     ChunkTranscription, GeminiClient, GeminiModel, TranscriptionEngine, TranscriptionOptions,
 };
@@ -186,7 +185,7 @@ impl TranscriptionPipeline {
             )
             .await?;
 
-            let (results, _usage_summary) = self
+            let results = self
                 .transcribe_chunks(chunks.clone(), &work_dir, &config, &event_tx)
                 .await?;
 
@@ -339,13 +338,13 @@ impl TranscriptionPipeline {
         work_dir: &Path,
         config: &PipelineConfig,
         event_tx: &mpsc::Sender<PipelineEvent>,
-    ) -> Result<(Vec<TranscriptionFile>, Option<UsageSummary>)> {
+    ) -> Result<Vec<TranscriptionFile>> {
         let api_key = config
             .api_key
             .clone()
             .ok_or_else(|| anyhow!("API key is required for transcription"))?;
 
-        let model = Self::resolve_model(&config.model);
+        let model = GeminiModel::from_id(&config.model);
         let client = GeminiClient::new(api_key, model.clone()).await?;
         let options = self.build_transcription_options(config);
         let engine = TranscriptionEngine::new(client, options);
@@ -440,8 +439,8 @@ impl TranscriptionPipeline {
 
             let transcription = engine.process_chunk(chunk, progress_callback).await?;
 
-            // Accumulate token usage
-            let estimated_completion = (transcription.text.len() as u32) / 4;
+            // Accumulate token usage (use char count, not byte count, for better estimates with non-ASCII text)
+            let estimated_completion = (transcription.text.chars().count() as u32) / 4;
             let estimated_prompt = transcription.tokens_used.saturating_sub(estimated_completion);
             total_prompt_tokens += estimated_prompt;
             total_completion_tokens += estimated_completion;
@@ -451,12 +450,7 @@ impl TranscriptionPipeline {
                 event_tx,
                 PipelineEvent::UsageUpdate {
                     total_tokens: total_prompt_tokens + total_completion_tokens,
-                    estimated_cost_usd: {
-                        let pricing = model.pricing();
-                        let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
-                        (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
-                            + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m
-                    },
+                    estimated_cost_usd: model.pricing().estimate_cost(total_prompt_tokens, total_completion_tokens),
                     chunks_completed: results.len() + 1,
                     chunks_total: total_chunks,
                 },
@@ -508,23 +502,7 @@ impl TranscriptionPipeline {
         let metadata_json = serde_json::to_string_pretty(&stored_meta)?;
         fs::write(metadata_path, metadata_json).await?;
 
-        let usage_summary = if total_prompt_tokens + total_completion_tokens > 0 {
-            let total = total_prompt_tokens + total_completion_tokens;
-            let pricing = model.pricing();
-            let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
-            let cost = (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
-                + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m;
-            Some(UsageSummary {
-                prompt_tokens: total_prompt_tokens,
-                completion_tokens: total_completion_tokens,
-                total_tokens: total,
-                estimated_cost_usd: cost,
-            })
-        } else {
-            None
-        };
-
-        Ok((results, usage_summary))
+        Ok(results)
     }
 
     async fn merge_transcriptions(
@@ -724,10 +702,6 @@ impl TranscriptionPipeline {
             .await
     }
 
-    fn resolve_model(model_id: &str) -> GeminiModel {
-        GeminiModel::from_id(model_id)
-    }
-
     fn resolve_language(language: Option<&str>) -> Language {
         match language {
             Some(lang)
@@ -809,6 +783,6 @@ impl Default for TranscriptionPipeline {
     }
 }
 
-// #[cfg(test)]
-// #[path = "orchestrator_tests.rs"]
-// mod tests;
+#[cfg(test)]
+#[path = "orchestrator_tests.rs"]
+mod tests;
