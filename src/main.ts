@@ -414,7 +414,6 @@ class App {
     const ids = [
       'maxDuration',
       'silenceDetection',
-      'transcribeModelSelect',
       'transcribeLanguageSelect',
       'includeTimestamps',
       'speakerDiarization',
@@ -459,7 +458,10 @@ class App {
       customModelInput.style.display = isCustom ? 'block' : 'none';
       if (!isCustom) {
         this.persist.updateSetting('model', modelSelect.value, 500);
+      } else if (customModelInput.value.trim()) {
+        this.persist.updateSetting('model', customModelInput.value.trim(), 500);
       }
+      this.updateAccordionSummaries();
     });
 
     customModelInput.addEventListener('input', () => {
@@ -541,7 +543,7 @@ class App {
         model: (() => {
           const ms = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
           const ci = document.getElementById('customModelInput') as HTMLInputElement;
-          return ms.value === 'custom' ? ci.value.trim() : ms.value;
+          return ms.value === 'custom' ? (ci.value.trim() || 'gemini-2.5-flash') : ms.value;
         })(),
         language,
         includeTimestamps: (document.getElementById('includeTimestamps') as HTMLInputElement)
@@ -890,7 +892,7 @@ class App {
     // Mark final stage statuses based on actual result
     this.setStageStatus('splitting', 'completed');
     this.setStageStatus('transcription', result.success ? 'completed' : 'error');
-    this.setStageStatus('merging', 'completed');
+    this.setStageStatus('merging', result.success ? 'completed' : 'error');
 
     this.updateLaunchButton();
   }
