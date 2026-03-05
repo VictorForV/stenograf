@@ -318,6 +318,10 @@ class App {
     // Clear segment progress list
     clearChildren(document.getElementById('segmentProgressList')!);
 
+    // Reset usage displays
+    document.getElementById('transcriptionUsage')!.style.display = 'none';
+    document.getElementById('finalUsageSummary')!.style.display = 'none';
+
     this.updateLaunchButton();
   }
 
@@ -390,9 +394,12 @@ class App {
 
   private getModelShortLabel(modelId: string): string {
     const map: Record<string, string> = {
+      'gemini-2.5-flash-lite': 'Flash Lite 2.5',
       'gemini-2.5-flash': 'Flash 2.5',
-      'gemini-2.0-flash': 'Flash 2.0',
-      'gemini-2.0-flash-8b': 'Flash 8B',
+      'gemini-2.5-pro': 'Pro 2.5',
+      'gemini-3.1-flash-lite-preview': 'Flash Lite 3.1',
+      'gemini-3-flash-preview': 'Flash 3',
+      'gemini-3.1-pro-preview': 'Pro 3.1',
     };
     return map[modelId] || modelId;
   }
@@ -439,6 +446,24 @@ class App {
       this.saveCurrentSettings();
     });
 
+    // Model select -> show/hide custom model input
+    const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+    const customModelInput = document.getElementById('customModelInput') as HTMLInputElement;
+
+    modelSelect.addEventListener('change', () => {
+      const isCustom = modelSelect.value === 'custom';
+      customModelInput.style.display = isCustom ? 'block' : 'none';
+      if (!isCustom) {
+        this.persist.updateSetting('model', modelSelect.value, 500);
+      }
+    });
+
+    customModelInput.addEventListener('input', () => {
+      if (customModelInput.value.trim()) {
+        this.persist.updateSetting('model', customModelInput.value.trim(), 500);
+      }
+    });
+
     // Output path button
     const selectOutputPathBtn = document.getElementById('selectOutputPathBtn') as HTMLButtonElement;
     selectOutputPathBtn.addEventListener('click', () => this.selectOutputPath());
@@ -451,8 +476,17 @@ class App {
       s.maxChunkDuration.toString();
     (document.getElementById('silenceDetection') as HTMLInputElement).checked =
       s.useSilenceDetection;
-    (document.getElementById('transcribeModelSelect') as HTMLSelectElement).value =
-      s.model;
+    const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+    const customModelInput = document.getElementById('customModelInput') as HTMLInputElement;
+    const optionExists = Array.from(modelSelect.options).some(o => o.value === s.model);
+    if (optionExists) {
+      modelSelect.value = s.model;
+      customModelInput.style.display = 'none';
+    } else {
+      modelSelect.value = 'custom';
+      customModelInput.value = s.model;
+      customModelInput.style.display = 'block';
+    }
 
     // Language
     const langSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
@@ -500,7 +534,11 @@ class App {
         ) || 30,
         useSilenceDetection: (document.getElementById('silenceDetection') as HTMLInputElement)
           .checked,
-        model: (document.getElementById('transcribeModelSelect') as HTMLSelectElement).value,
+        model: (() => {
+          const ms = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+          const ci = document.getElementById('customModelInput') as HTMLInputElement;
+          return ms.value === 'custom' ? ci.value.trim() : ms.value;
+        })(),
         language,
         includeTimestamps: (document.getElementById('includeTimestamps') as HTMLInputElement)
           .checked,
@@ -613,7 +651,9 @@ class App {
     ) || 30;
     const useSilenceDetection = (document.getElementById('silenceDetection') as HTMLInputElement)
       .checked;
-    const model = (document.getElementById('transcribeModelSelect') as HTMLSelectElement).value;
+    const modelSelectEl = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+    const customModelInputEl = document.getElementById('customModelInput') as HTMLInputElement;
+    const model = modelSelectEl.value === 'custom' ? customModelInputEl.value.trim() : modelSelectEl.value;
 
     const langSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
     const langInput = document.getElementById('transcribeLanguageInput') as HTMLInputElement;
@@ -675,6 +715,10 @@ class App {
       clearChildren(el);
     });
     clearChildren(document.getElementById('segmentProgressList')!);
+
+    // Reset usage displays
+    document.getElementById('transcriptionUsage')!.style.display = 'none';
+    document.getElementById('finalUsageSummary')!.style.display = 'none';
 
     // Reset footer
     ['footerSplitting', 'footerTranscription', 'footerMerging'].forEach((id) => {
@@ -787,6 +831,14 @@ class App {
       });
     }
 
+    // Display final usage summary
+    if (result.usage_summary) {
+      const u = result.usage_summary;
+      const el = document.getElementById('finalUsageSummary')!;
+      el.style.display = 'block';
+      el.textContent = `Токены: ${u.totalTokens.toLocaleString()} (prompt: ${u.promptTokens.toLocaleString()} / completion: ${u.completionTokens.toLocaleString()}) | ~$${u.estimatedCostUsd.toFixed(4)}`;
+    }
+
     // Render merge results with output path
     if (result.final_output) {
       const mergeResults = document.getElementById('mergeResults')!;
@@ -861,6 +913,25 @@ class App {
       'transcription-segment-progress',
       (event) => {
         this.updateSegmentProgress(event.payload);
+      },
+    ));
+
+    // Live usage updates (tokens + cost)
+    this.unlisteners.push(await this.listen<{
+      totalTokens: number;
+      estimatedCostUsd: number;
+      chunksCompleted: number;
+      chunksTotal: number;
+    }>(
+      'transcription-usage-update',
+      (event) => {
+        const { totalTokens, estimatedCostUsd } = event.payload;
+        const usageEl = document.getElementById('transcriptionUsage')!;
+        usageEl.style.display = 'block';
+        document.getElementById('usageTokens')!.textContent =
+          `Токены: ${totalTokens.toLocaleString()}`;
+        document.getElementById('usageCost')!.textContent =
+          `~$${estimatedCostUsd.toFixed(4)}`;
       },
     ));
 

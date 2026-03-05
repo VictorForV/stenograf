@@ -259,7 +259,7 @@ Check how the orchestrator currently communicates with the frontend and follow t
 
 ---
 
-### Task 5: Update frontend TypeScript — model logic, usage events, settings migration
+### Task 5: Update frontend TypeScript — model logic, usage events, settings migration [x]
 
 **Skip if done:** `grep -c "transcription-usage-update" src/main.ts` returns a number > 0.
 

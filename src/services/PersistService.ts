@@ -88,7 +88,21 @@ export class PersistService {
 
   async getSettings(): Promise<PipelineSettings> {
     const stored = this.getStoredSettings();
-    return stored || DEFAULT_SETTINGS;
+    if (!stored) return DEFAULT_SETTINGS;
+
+    // Migrate deprecated model IDs
+    const MODEL_MIGRATIONS: Record<string, string> = {
+      'gemini-2.0-flash': 'gemini-2.5-flash',
+      'gemini-2.0-flash-8b': 'gemini-2.5-flash-lite',
+      'gemini-2.0-flash-lite': 'gemini-2.5-flash-lite',
+      'gemini-1.5-flash': 'gemini-2.5-flash',
+    };
+    if (stored.model && MODEL_MIGRATIONS[stored.model]) {
+      stored.model = MODEL_MIGRATIONS[stored.model];
+      this.saveSettings(stored);
+    }
+
+    return stored;
   }
 
   async getSetting<K extends keyof PipelineSettings>(
