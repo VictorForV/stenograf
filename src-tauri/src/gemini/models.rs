@@ -2,54 +2,145 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GeminiModel {
-    Flash25,        // Latest: gemini-2.5-flash
-    Flash20,        // Stable: gemini-2.0-flash
-    Flash20_8B,     // Free tier: gemini-2.0-flash-8b
-    Custom(String), // Custom model endpoint
+    Flash25Lite,     // gemini-2.5-flash-lite
+    Flash25,         // gemini-2.5-flash (default)
+    Pro25,           // gemini-2.5-pro
+    Flash31Lite,     // gemini-3.1-flash-lite-preview
+    Flash3,          // gemini-3-flash-preview
+    Pro31,           // gemini-3.1-pro-preview
+    Custom(String),  // User-specified model ID
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelPricing {
+    /// Cost per 1M input tokens (text)
+    pub input_text_per_m: f64,
+    /// Cost per 1M input tokens (audio); None means use text rate (approximate)
+    pub input_audio_per_m: Option<f64>,
+    /// Cost per 1M output tokens
+    pub output_per_m: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSummary {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub total_tokens: u32,
+    pub estimated_cost_usd: f64,
 }
 
 impl GeminiModel {
-    pub fn endpoint(&self) -> &str {
-        match self {
-            Self::Flash25 => "models/gemini-2.5-flash:generateContent",   // Актуальная модель 2.5
-            Self::Flash20 => "models/gemini-2.0-flash:generateContent",   // Стабильная модель 2.0
-            Self::Flash20_8B => "models/gemini-2.0-flash-8b:generateContent", // Бесплатная модель 2.0 8B
-            Self::Custom(endpoint) => endpoint,
-        }
-    }
-
-    pub fn get_limits(&self) -> ModelLimits {
-        match self {
-            Self::Flash25 => ModelLimits {
-                requests_per_minute: 1000,
-                tokens_per_minute: 4_000_000,
-                requests_per_day: u32::MAX,
-            },
-            Self::Flash20 => ModelLimits {
-                requests_per_minute: 1000,
-                tokens_per_minute: 4_000_000,
-                requests_per_day: u32::MAX,
-            },
-            Self::Flash20_8B => ModelLimits {
-                requests_per_minute: 15,
-                tokens_per_minute: 1_000_000,
-                requests_per_day: 1500,
-            },
-            Self::Custom(_) => ModelLimits::default(),
-        }
+    pub fn endpoint(&self) -> String {
+        let model_id = match self {
+            Self::Flash25Lite => "gemini-2.5-flash-lite",
+            Self::Flash25 => "gemini-2.5-flash",
+            Self::Pro25 => "gemini-2.5-pro",
+            Self::Flash31Lite => "gemini-3.1-flash-lite-preview",
+            Self::Flash3 => "gemini-3-flash-preview",
+            Self::Pro31 => "gemini-3.1-pro-preview",
+            Self::Custom(id) => id.as_str(),
+        };
+        format!("models/{}:generateContent", model_id)
     }
 
     pub fn display_name(&self) -> &str {
         match self {
+            Self::Flash25Lite => "Gemini 2.5 Flash Lite",
             Self::Flash25 => "Gemini 2.5 Flash",
-            Self::Flash20 => "Gemini 2.0 Flash",
-            Self::Flash20_8B => "Gemini 2.0 Flash 8B",
+            Self::Pro25 => "Gemini 2.5 Pro",
+            Self::Flash31Lite => "Gemini 3.1 Flash Lite (Preview)",
+            Self::Flash3 => "Gemini 3 Flash (Preview)",
+            Self::Pro31 => "Gemini 3.1 Pro (Preview)",
             Self::Custom(_) => "Custom Model",
         }
     }
 
+    pub fn pricing(&self) -> ModelPricing {
+        match self {
+            Self::Flash25Lite => ModelPricing {
+                input_text_per_m: 0.10,
+                input_audio_per_m: Some(0.30),
+                output_per_m: 0.40,
+            },
+            Self::Flash25 => ModelPricing {
+                input_text_per_m: 0.30,
+                input_audio_per_m: Some(1.00),
+                output_per_m: 2.50,
+            },
+            Self::Pro25 => ModelPricing {
+                input_text_per_m: 1.25,
+                input_audio_per_m: None,
+                output_per_m: 10.00,
+            },
+            Self::Flash31Lite => ModelPricing {
+                input_text_per_m: 0.25,
+                input_audio_per_m: Some(0.50),
+                output_per_m: 1.50,
+            },
+            Self::Flash3 => ModelPricing {
+                input_text_per_m: 0.50,
+                input_audio_per_m: Some(1.00),
+                output_per_m: 3.00,
+            },
+            Self::Pro31 => ModelPricing {
+                input_text_per_m: 2.00,
+                input_audio_per_m: None,
+                output_per_m: 12.00,
+            },
+            Self::Custom(_) => ModelPricing {
+                input_text_per_m: 0.0,
+                input_audio_per_m: None,
+                output_per_m: 0.0,
+            },
+        }
+    }
+
+    pub fn max_output_tokens(&self) -> u32 {
+        match self {
+            Self::Custom(_) => 8_192,
+            _ => 65_536,
+        }
+    }
+
     pub fn is_free_tier(&self) -> bool {
-        matches!(self, Self::Flash20_8B)
+        matches!(
+            self,
+            Self::Flash25Lite | Self::Flash25 | Self::Pro25 | Self::Flash31Lite | Self::Flash3
+        )
+    }
+
+    pub fn get_limits(&self) -> ModelLimits {
+        match self {
+            Self::Custom(_) => ModelLimits::default(),
+            Self::Pro25 | Self::Pro31 => ModelLimits {
+                requests_per_minute: 150,
+                tokens_per_minute: 2_000_000,
+                requests_per_day: u32::MAX,
+            },
+            _ => ModelLimits {
+                requests_per_minute: 1000,
+                tokens_per_minute: 4_000_000,
+                requests_per_day: u32::MAX,
+            },
+        }
+    }
+
+    pub fn from_id(model_id: &str) -> Self {
+        match model_id {
+            "gemini-2.5-flash-lite" => Self::Flash25Lite,
+            "gemini-2.5-flash" => Self::Flash25,
+            "gemini-2.5-pro" => Self::Pro25,
+            "gemini-3.1-flash-lite-preview" => Self::Flash31Lite,
+            "gemini-3-flash-preview" => Self::Flash3,
+            "gemini-3.1-pro-preview" => Self::Pro31,
+            // Legacy migrations
+            "gemini-2.0-flash" => Self::Flash25,
+            "gemini-2.0-flash-8b" | "gemini-2.0-flash-lite" => Self::Flash25Lite,
+            "gemini-1.5-flash" => Self::Flash25,
+            // Custom
+            other => Self::Custom(other.to_string()),
+        }
     }
 }
 
@@ -249,46 +340,125 @@ mod tests {
 
     #[test]
     fn test_model_endpoints() {
-        assert!(GeminiModel::Flash25.endpoint().contains("gemini-2.5-flash"));
-        assert!(GeminiModel::Flash20.endpoint().contains("gemini-2.0-flash:"));
-        assert!(GeminiModel::Flash20_8B.endpoint().contains("gemini-2.0-flash-8b"));
         assert_eq!(
-            GeminiModel::Custom("models/custom:gen".to_string()).endpoint(),
-            "models/custom:gen"
+            GeminiModel::Flash25Lite.endpoint(),
+            "models/gemini-2.5-flash-lite:generateContent"
+        );
+        assert_eq!(
+            GeminiModel::Flash25.endpoint(),
+            "models/gemini-2.5-flash:generateContent"
+        );
+        assert_eq!(
+            GeminiModel::Pro25.endpoint(),
+            "models/gemini-2.5-pro:generateContent"
+        );
+        assert_eq!(
+            GeminiModel::Flash31Lite.endpoint(),
+            "models/gemini-3.1-flash-lite-preview:generateContent"
+        );
+        assert_eq!(
+            GeminiModel::Flash3.endpoint(),
+            "models/gemini-3-flash-preview:generateContent"
+        );
+        assert_eq!(
+            GeminiModel::Pro31.endpoint(),
+            "models/gemini-3.1-pro-preview:generateContent"
+        );
+    }
+
+    #[test]
+    fn test_custom_model_endpoint() {
+        assert_eq!(
+            GeminiModel::Custom("my-model".into()).endpoint(),
+            "models/my-model:generateContent"
         );
     }
 
     #[test]
     fn test_model_display_names() {
+        assert_eq!(GeminiModel::Flash25Lite.display_name(), "Gemini 2.5 Flash Lite");
         assert_eq!(GeminiModel::Flash25.display_name(), "Gemini 2.5 Flash");
-        assert_eq!(GeminiModel::Flash20.display_name(), "Gemini 2.0 Flash");
-        assert_eq!(GeminiModel::Flash20_8B.display_name(), "Gemini 2.0 Flash 8B");
+        assert_eq!(GeminiModel::Pro25.display_name(), "Gemini 2.5 Pro");
         assert_eq!(
-            GeminiModel::Custom("x".to_string()).display_name(),
-            "Custom Model"
+            GeminiModel::Flash31Lite.display_name(),
+            "Gemini 3.1 Flash Lite (Preview)"
         );
+        assert_eq!(GeminiModel::Flash3.display_name(), "Gemini 3 Flash (Preview)");
+        assert_eq!(GeminiModel::Pro31.display_name(), "Gemini 3.1 Pro (Preview)");
+        assert_eq!(GeminiModel::Custom("x".into()).display_name(), "Custom Model");
     }
 
     #[test]
     fn test_is_free_tier() {
-        assert!(!GeminiModel::Flash25.is_free_tier());
-        assert!(!GeminiModel::Flash20.is_free_tier());
-        assert!(GeminiModel::Flash20_8B.is_free_tier());
-        assert!(!GeminiModel::Custom("x".to_string()).is_free_tier());
+        assert!(GeminiModel::Flash25Lite.is_free_tier());
+        assert!(GeminiModel::Flash25.is_free_tier());
+        assert!(GeminiModel::Pro25.is_free_tier());
+        assert!(GeminiModel::Flash31Lite.is_free_tier());
+        assert!(GeminiModel::Flash3.is_free_tier());
+        assert!(!GeminiModel::Pro31.is_free_tier());
+        assert!(!GeminiModel::Custom("x".into()).is_free_tier());
+    }
+
+    #[test]
+    fn test_model_pricing() {
+        let p = GeminiModel::Flash25.pricing();
+        assert_eq!(p.input_text_per_m, 0.30);
+        assert_eq!(p.input_audio_per_m, Some(1.00));
+        assert_eq!(p.output_per_m, 2.50);
+
+        let p = GeminiModel::Pro25.pricing();
+        assert!(p.input_audio_per_m.is_none());
+
+        let p = GeminiModel::Custom("x".into()).pricing();
+        assert_eq!(p.input_text_per_m, 0.0);
+        assert_eq!(p.output_per_m, 0.0);
+    }
+
+    #[test]
+    fn test_max_output_tokens() {
+        assert_eq!(GeminiModel::Flash25.max_output_tokens(), 65_536);
+        assert_eq!(GeminiModel::Pro25.max_output_tokens(), 65_536);
+        assert_eq!(GeminiModel::Flash31Lite.max_output_tokens(), 65_536);
+        assert_eq!(GeminiModel::Custom("x".into()).max_output_tokens(), 8_192);
     }
 
     #[test]
     fn test_model_limits() {
-        let flash25 = GeminiModel::Flash25.get_limits();
-        assert_eq!(flash25.requests_per_minute, 1000);
-        assert_eq!(flash25.tokens_per_minute, 4_000_000);
+        let flash = GeminiModel::Flash25.get_limits();
+        assert_eq!(flash.requests_per_minute, 1000);
+        assert_eq!(flash.tokens_per_minute, 4_000_000);
 
-        let free = GeminiModel::Flash20_8B.get_limits();
-        assert_eq!(free.requests_per_minute, 15);
-        assert_eq!(free.requests_per_day, 1500);
+        let pro = GeminiModel::Pro25.get_limits();
+        assert_eq!(pro.requests_per_minute, 150);
+        assert_eq!(pro.tokens_per_minute, 2_000_000);
 
-        let custom = GeminiModel::Custom("x".to_string()).get_limits();
-        assert_eq!(custom.requests_per_minute, 60); // default
+        let custom = GeminiModel::Custom("x".into()).get_limits();
+        assert_eq!(custom.requests_per_minute, 60);
+    }
+
+    #[test]
+    fn test_from_id() {
+        assert!(matches!(GeminiModel::from_id("gemini-2.5-flash"), GeminiModel::Flash25));
+        assert!(matches!(GeminiModel::from_id("gemini-2.5-flash-lite"), GeminiModel::Flash25Lite));
+        assert!(matches!(GeminiModel::from_id("gemini-2.5-pro"), GeminiModel::Pro25));
+        assert!(matches!(
+            GeminiModel::from_id("gemini-3.1-flash-lite-preview"),
+            GeminiModel::Flash31Lite
+        ));
+        assert!(matches!(
+            GeminiModel::from_id("gemini-3-flash-preview"),
+            GeminiModel::Flash3
+        ));
+        assert!(matches!(
+            GeminiModel::from_id("gemini-3.1-pro-preview"),
+            GeminiModel::Pro31
+        ));
+        // Legacy migrations
+        assert!(matches!(GeminiModel::from_id("gemini-2.0-flash"), GeminiModel::Flash25));
+        assert!(matches!(GeminiModel::from_id("gemini-2.0-flash-8b"), GeminiModel::Flash25Lite));
+        assert!(matches!(GeminiModel::from_id("gemini-1.5-flash"), GeminiModel::Flash25));
+        // Custom
+        assert!(matches!(GeminiModel::from_id("unknown-model"), GeminiModel::Custom(_)));
     }
 
     #[test]
