@@ -254,8 +254,8 @@ pub(crate) fn extract_timestamps_from_text(text: &str) -> Vec<Timestamp> {
             let milliseconds: u32 = caps[4].parse().unwrap_or(0);
             let text = caps[5].to_string();
 
-            let start = (hours * 3600 + minutes * 60 + seconds) as f64
-                + milliseconds as f64 / 1000.0;
+            let start =
+                (hours * 3600 + minutes * 60 + seconds) as f64 + milliseconds as f64 / 1000.0;
 
             timestamps.push(Timestamp {
                 start,
@@ -342,42 +342,78 @@ impl TranscriptionEngine {
 
         // Speaker diarization with comprehensive instructions
         if self.options.speaker_diarization {
-            prompt.push_str("\n\nИДЕНТИФИКАЦИЯ СПИКЕРОВ:\n");
-            prompt.push_str(
-                "- Различай спикеров по характеристикам голоса (тембр, высота, темп, манера речи).\n",
-            );
-            prompt.push_str(
-                "- Если спикеры обращаются друг к другу по имени — используй реальные имена.\n",
-            );
-            prompt.push_str(
-                "- Если имена неизвестны — используй \"Спикер 1\", \"Спикер 2\" и т.д.\n",
-            );
-            prompt.push_str(
-                "- Каждая смена спикера — новая строка в формате: \"Имя спикера: текст\"\n",
-            );
-            prompt.push_str(
-                "- Сохраняй одинаковые метки спикеров на протяжении всего сегмента.\n",
-            );
+            let is_russian = matches!(self.options.language, Language::Russian);
 
-            // Context continuity for multi-chunk processing
-            if context.is_some() {
+            if is_russian {
+                prompt.push_str("\n\nИДЕНТИФИКАЦИЯ СПИКЕРОВ:\n");
                 prompt.push_str(
-                    "- В предыдущем сегменте уже были определены спикеры — \
-                     сохраняй те же метки и имена для тех же голосов.\n",
+                    "- Различай спикеров по характеристикам голоса (тембр, высота, темп, манера речи).\n",
+                );
+                prompt.push_str(
+                    "- Если спикеры обращаются друг к другу по имени — используй реальные имена.\n",
+                );
+                prompt.push_str(
+                    "- Если имена неизвестны — используй \"Спикер 1\", \"Спикер 2\" и т.д.\n",
+                );
+                prompt.push_str(
+                    "- Каждая смена спикера — новая строка в формате: \"Имя спикера: текст\"\n",
+                );
+                prompt.push_str(
+                    "- Сохраняй одинаковые метки спикеров на протяжении всего сегмента.\n",
+                );
+
+                if context.is_some() {
+                    prompt.push_str(
+                        "- В предыдущем сегменте уже были определены спикеры — \
+                         сохраняй те же метки и имена для тех же голосов.\n",
+                    );
+                }
+
+                prompt.push_str("\nОЧИСТКА РЕЧИ:\n");
+                prompt.push_str(
+                    "- Удаляй слова-паразиты: эм, ээ, ну, вот, как бы, типа, значит, то есть, короче.\n",
+                );
+                prompt.push_str(
+                    "- Удаляй фальстарты и самоисправления (оставляй только исправленную версию).\n",
+                );
+                prompt.push_str("- Удаляй заикания и повторы слов.\n");
+                prompt.push_str(
+                    "- Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n",
+                );
+            } else {
+                prompt.push_str("\n\nSPEAKER IDENTIFICATION:\n");
+                prompt.push_str(
+                    "- Distinguish speakers by voice characteristics (timbre, pitch, tempo, speech manner).\n",
+                );
+                prompt
+                    .push_str("- If speakers address each other by name, use their real names.\n");
+                prompt.push_str("- If names are unknown, use \"Speaker 1\", \"Speaker 2\", etc.\n");
+                prompt.push_str(
+                    "- Each speaker change starts a new line in the format: \"Speaker name: text\"\n",
+                );
+                prompt.push_str(
+                    "- Keep the same speaker labels consistent throughout the segment.\n",
+                );
+
+                if context.is_some() {
+                    prompt.push_str(
+                        "- Speakers were already identified in the previous segment — \
+                         keep the same labels and names for the same voices.\n",
+                    );
+                }
+
+                prompt.push_str("\nSPEECH CLEANUP:\n");
+                prompt.push_str(
+                    "- Remove filler words: um, uh, hmm, like, you know, so, basically, actually, I mean.\n",
+                );
+                prompt.push_str(
+                    "- Remove false starts and self-corrections (keep only the corrected version).\n",
+                );
+                prompt.push_str("- Remove stutters and word repetitions.\n");
+                prompt.push_str(
+                    "- Use punctuation to indicate natural pauses instead of filler words.\n",
                 );
             }
-
-            prompt.push_str("\nОЧИСТКА РЕЧИ:\n");
-            prompt.push_str(
-                "- Удаляй слова-паразиты: эм, ээ, ну, вот, как бы, типа, значит, то есть, короче, um, uh, hmm, like, you know.\n",
-            );
-            prompt.push_str(
-                "- Удаляй фальстарты и самоисправления (оставляй только исправленную версию).\n",
-            );
-            prompt.push_str("- Удаляй заикания и повторы слов.\n");
-            prompt.push_str(
-                "- Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n",
-            );
         }
 
         // Punctuation
@@ -524,12 +560,17 @@ impl TranscriptionEngine {
             return None;
         }
 
-        Some(
+        let instruction = if matches!(self.options.language, Language::Russian) {
             "Ты — профессиональный транскрибатор аудио с многолетним опытом. \
              Твоя задача — создавать точные, чистые транскрипции с правильной идентификацией спикеров. \
              Ты внимателен к деталям и создаёшь последовательную, легко читаемую расшифровку."
-                .to_string(),
-        )
+        } else {
+            "You are a professional audio transcriber with years of experience. \
+             Your task is to produce accurate, clean transcriptions with correct speaker identification. \
+             You are detail-oriented and produce consistent, easy-to-read transcripts."
+        };
+
+        Some(instruction.to_string())
     }
 }
 
@@ -685,6 +726,13 @@ mod tests {
     // --- Helper for TranscriptionEngine tests ---
 
     fn make_engine(speaker_diarization: bool) -> TranscriptionEngine {
+        make_engine_with_language(speaker_diarization, Language::Auto)
+    }
+
+    fn make_engine_with_language(
+        speaker_diarization: bool,
+        language: Language,
+    ) -> TranscriptionEngine {
         // GeminiClient::new is async; we construct one using a runtime just for testing
         let rt = tokio::runtime::Runtime::new().unwrap();
         let client = rt
@@ -695,6 +743,7 @@ mod tests {
             .unwrap();
         let options = TranscriptionOptions {
             speaker_diarization,
+            language,
             ..Default::default()
         };
         TranscriptionEngine::new(client, options)
@@ -713,8 +762,18 @@ mod tests {
     // --- build_system_instruction ---
 
     #[test]
-    fn test_build_system_instruction_diarization_on() {
+    fn test_build_system_instruction_diarization_on_auto() {
         let engine = make_engine(true);
+        let instruction = engine.build_system_instruction();
+        assert!(instruction.is_some());
+        let text = instruction.unwrap();
+        assert!(text.contains("professional audio transcriber"));
+        assert!(text.contains("speaker identification"));
+    }
+
+    #[test]
+    fn test_build_system_instruction_diarization_on_russian() {
+        let engine = make_engine_with_language(true, Language::Russian);
         let instruction = engine.build_system_instruction();
         assert!(instruction.is_some());
         let text = instruction.unwrap();
@@ -731,12 +790,23 @@ mod tests {
     // --- build_prompt with diarization ---
 
     #[test]
-    fn test_build_prompt_diarization_on_includes_speaker_instructions() {
+    fn test_build_prompt_diarization_on_auto_includes_english_speaker_instructions() {
         let engine = make_engine(true);
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        // Speaker identification instructions
+        assert!(prompt.contains("SPEAKER IDENTIFICATION"));
+        assert!(prompt.contains("Speaker 1"));
+        assert!(prompt.contains("timbre"));
+        assert!(prompt.contains("Speaker name: text"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_on_russian_includes_russian_speaker_instructions() {
+        let engine = make_engine_with_language(true, Language::Russian);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+
         assert!(prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
         assert!(prompt.contains("Спикер 1"));
         assert!(prompt.contains("тембр"));
@@ -744,16 +814,26 @@ mod tests {
     }
 
     #[test]
-    fn test_build_prompt_diarization_on_includes_filler_removal() {
+    fn test_build_prompt_diarization_on_auto_includes_english_filler_removal() {
         let engine = make_engine(true);
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        // Filler word removal instructions
+        assert!(prompt.contains("SPEECH CLEANUP"));
+        assert!(prompt.contains("filler words"));
+        assert!(prompt.contains("false starts"));
+        assert!(prompt.contains("stutters"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_on_russian_includes_russian_filler_removal() {
+        let engine = make_engine_with_language(true, Language::Russian);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+
         assert!(prompt.contains("ОЧИСТКА РЕЧИ"));
         assert!(prompt.contains("слова-паразиты"));
         assert!(prompt.contains("эм"));
-        assert!(prompt.contains("like"));
         assert!(prompt.contains("фальстарты"));
         assert!(prompt.contains("заикания"));
     }
@@ -764,20 +844,30 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
+        assert!(!prompt.contains("SPEAKER IDENTIFICATION"));
         assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
+        assert!(!prompt.contains("SPEECH CLEANUP"));
         assert!(!prompt.contains("ОЧИСТКА РЕЧИ"));
-        assert!(!prompt.contains("Спикер 1"));
-        assert!(!prompt.contains("слова-паразиты"));
     }
 
     #[test]
-    fn test_build_prompt_diarization_with_context_includes_continuity() {
+    fn test_build_prompt_diarization_with_context_includes_continuity_auto() {
         let engine = make_engine(true);
+        let chunk = make_chunk(30.0, 60.0);
+        let context = "Speaker 1: Hello, how are you?".to_string();
+        let prompt = engine.build_prompt(&chunk, Some(&context));
+
+        assert!(prompt.contains("previous segment"));
+        assert!(prompt.contains("same labels"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_with_context_includes_continuity_russian() {
+        let engine = make_engine_with_language(true, Language::Russian);
         let chunk = make_chunk(30.0, 60.0);
         let context = "Спикер 1: Привет, как дела?".to_string();
         let prompt = engine.build_prompt(&chunk, Some(&context));
 
-        // Should include context continuity instruction for speaker labels
         assert!(prompt.contains("предыдущем сегменте"));
         assert!(prompt.contains("те же метки"));
     }
@@ -788,7 +878,7 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        // Should NOT include context continuity instruction when no previous context
+        assert!(!prompt.contains("previous segment"));
         assert!(!prompt.contains("предыдущем сегменте"));
     }
 
@@ -799,10 +889,21 @@ mod tests {
         let context = "Some previous text".to_string();
         let prompt = engine.build_prompt(&chunk, Some(&context));
 
-        // With diarization OFF, should NOT include speaker instructions even with context
+        assert!(!prompt.contains("previous segment"));
         assert!(!prompt.contains("предыдущем сегменте"));
+        assert!(!prompt.contains("SPEAKER IDENTIFICATION"));
         assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
         // Context itself should still be included for general continuity
         assert!(prompt.contains("Some previous text"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_english_uses_english_instructions() {
+        let engine = make_engine_with_language(true, Language::English);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+
+        assert!(prompt.contains("SPEAKER IDENTIFICATION"));
+        assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
     }
 }
