@@ -817,7 +817,29 @@ pub async fn transcribe_segments(
         context_window: 500,
     };
 
-    let mut engine = TranscriptionEngine::new(client, options);
+    let engine = TranscriptionEngine::new(client, options);
+
+    #[cfg(debug_assertions)]
+    let engine = {
+        let debug_dir = request.segments.first().and_then(|seg| {
+            let seg_path = std::path::Path::new(&seg.path);
+            let parent = seg_path.parent()?;
+            let grandparent = parent.parent()?;
+            let dir_name = parent.file_name()?.to_string_lossy();
+            let base = dir_name.trim_end_matches("_segments").trim_end_matches("_transcription");
+            let debug_path = grandparent.join(format!("{}_pipeline", base));
+            match crate::gemini::debug_dump::create_debug_dir(&debug_path) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    log::warn!("Failed to create debug dir: {}", e);
+                    None
+                }
+            }
+        });
+        engine.with_debug_dir(debug_dir)
+    };
+
+    let mut engine = engine;
     let mut transcriptions = Vec::new();
     let mut failed_segments: Vec<FailedSegment> = Vec::new();
     let total_segments = request.segments.len();

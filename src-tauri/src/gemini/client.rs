@@ -5,6 +5,7 @@ use base64::Engine;
 // use governor::{Quota, RateLimiter};
 // use nonzero_ext::*;
 use reqwest::Client;
+use std::path::Path;
 use std::time::Duration;
 use tokio::time::sleep;
 
@@ -87,9 +88,12 @@ impl GeminiClient {
         Ok(response.status().is_success())
     }
 
+    #[allow(unused_variables)]
     pub async fn transcribe_audio(
         &self,
         request: TranscriptionRequest,
+        chunk_index: usize,
+        debug_dir: Option<&Path>,
     ) -> Result<TranscriptionResponse> {
         // Rate limiting temporarily disabled for compilation
         log::info!("Processing transcription request...");
@@ -131,6 +135,13 @@ impl GeminiClient {
             self.model.endpoint()
         );
 
+        #[cfg(debug_assertions)]
+        if let Some(dir) = debug_dir {
+            if let Err(e) = super::debug_dump::dump_request(dir, chunk_index, &gemini_request, &url) {
+                log::warn!("Failed to dump request for chunk {}: {}", chunk_index, e);
+            }
+        }
+
         let response = self.client
             .post(&url)
             .header("x-goog-api-key", &self.api_key)
@@ -148,14 +159,24 @@ impl GeminiClient {
 
         let gemini_response: GeminiResponse = response.json().await?;
 
+        #[cfg(debug_assertions)]
+        if let Some(dir) = debug_dir {
+            if let Err(e) = super::debug_dump::dump_response(dir, chunk_index, &gemini_response) {
+                log::warn!("Failed to dump response for chunk {}: {}", chunk_index, e);
+            }
+        }
+
         self.parse_transcription_response(gemini_response)
     }
 
+    #[allow(unused_variables)]
     pub async fn transcribe_with_retry<F>(
         &self,
         request: TranscriptionRequest,
         max_retries: u32,
         progress_callback: F,
+        chunk_index: usize,
+        debug_dir: Option<&Path>,
     ) -> Result<TranscriptionResponse>
     where
         F: Fn(f32),
@@ -166,7 +187,7 @@ impl GeminiClient {
         loop {
             progress_callback(attempt as f32 / (max_retries + 1) as f32 * 100.0);
 
-            match self.transcribe_audio(request.clone()).await {
+            match self.transcribe_audio(request.clone(), chunk_index, debug_dir).await {
                 Ok(response) => {
                     progress_callback(100.0);
                     return Ok(response);

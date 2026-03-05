@@ -347,7 +347,28 @@ impl TranscriptionPipeline {
         let model = Self::resolve_model(&config.model);
         let client = GeminiClient::new(api_key, model.clone()).await?;
         let options = self.build_transcription_options(config);
-        let mut engine = TranscriptionEngine::new(client, options);
+        let engine = TranscriptionEngine::new(client, options);
+
+        #[cfg(debug_assertions)]
+        let engine = {
+            let debug_path = work_dir.parent().unwrap_or(work_dir).join(
+                format!(
+                    "{}_pipeline",
+                    work_dir.file_name().unwrap_or_default().to_string_lossy()
+                        .trim_end_matches("_segments").trim_end_matches("_transcription")
+                ),
+            );
+            let debug_dir = match crate::gemini::debug_dump::create_debug_dir(&debug_path) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    log::warn!("Failed to create debug dir: {}", e);
+                    None
+                }
+            };
+            engine.with_debug_dir(debug_dir)
+        };
+
+        let mut engine = engine;
 
         let cache_dir = work_dir.join("cache");
         let mut cache = ResultCache::new(cache_dir);

@@ -4,13 +4,15 @@ use anyhow::{anyhow, Result};
 use lazy_static::lazy_static;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub struct TranscriptionEngine {
     client: GeminiClient,
     options: TranscriptionOptions,
     context_manager: ContextManager,
+    #[cfg(debug_assertions)]
+    debug_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,7 +277,15 @@ impl TranscriptionEngine {
             client,
             options,
             context_manager,
+            #[cfg(debug_assertions)]
+            debug_dir: None,
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn with_debug_dir(mut self, debug_dir: Option<PathBuf>) -> Self {
+        self.debug_dir = debug_dir;
+        self
     }
 
     pub async fn process_chunk(
@@ -306,9 +316,14 @@ impl TranscriptionEngine {
         };
 
         // Send to Gemini API with retry logic
+        #[cfg(debug_assertions)]
+        let debug_dir_ref = self.debug_dir.as_deref();
+        #[cfg(not(debug_assertions))]
+        let debug_dir_ref: Option<&std::path::Path> = None;
+
         let response = self
             .client
-            .transcribe_with_retry(request, 3, progress_callback)
+            .transcribe_with_retry(request, 3, progress_callback, chunk.index, debug_dir_ref)
             .await?;
 
         // Post-process transcription
