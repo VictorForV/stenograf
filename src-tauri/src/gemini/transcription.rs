@@ -724,6 +724,8 @@ mod tests {
             confidence: 1.0,
             timestamps: vec![],
             tokens_used: 10,
+            prompt_tokens: 0,
+            completion_tokens: 0,
             chunk_index: 0,
         };
         assert_eq!(chunk.get_context_tail(100), "Short");
@@ -738,6 +740,8 @@ mod tests {
             confidence: 1.0,
             timestamps: vec![],
             tokens_used: 10,
+            prompt_tokens: 0,
+            completion_tokens: 0,
             chunk_index: 0,
         };
         let original_len = chunk.text.len();
