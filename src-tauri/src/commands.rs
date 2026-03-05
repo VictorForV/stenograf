@@ -277,6 +277,22 @@ pub async fn start_transcription_pipeline(
                     PipelineEvent::Error { stage, error } => {
                         state.fail_pipeline(stage.clone(), error.clone())
                     }
+                    PipelineEvent::UsageUpdate {
+                        total_tokens,
+                        estimated_cost_usd,
+                        chunks_completed,
+                        chunks_total,
+                    } => {
+                        let _ = event_window.emit(
+                            "transcription-usage-update",
+                            UsageUpdateEvent {
+                                total_tokens: *total_tokens,
+                                estimated_cost_usd: *estimated_cost_usd,
+                                chunks_completed: *chunks_completed,
+                                chunks_total: *chunks_total,
+                            },
+                        );
+                    }
                     _ => {}
                 }
             }

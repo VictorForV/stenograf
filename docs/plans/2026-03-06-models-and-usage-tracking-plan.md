@@ -165,7 +165,7 @@ Include `usage_summary` in the returned `TranscribeSegmentsResponse`.
 
 ---
 
-### Task 3: Add usage tracking to pipeline orchestrator
+### Task 3: Add usage tracking to pipeline orchestrator [x]
 
 **Skip if done:** `grep -c "usage_summary\|UsageUpdateEvent\|transcription-usage-update" src-tauri/src/pipeline/orchestrator.rs` returns a number > 0.
 

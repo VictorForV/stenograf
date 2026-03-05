@@ -34,6 +34,12 @@ pub enum PipelineEvent {
     Warning {
         message: String,
     },
+    UsageUpdate {
+        total_tokens: u32,
+        estimated_cost_usd: f64,
+        chunks_completed: usize,
+        chunks_total: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
