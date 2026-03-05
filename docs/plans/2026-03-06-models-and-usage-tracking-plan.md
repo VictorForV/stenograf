@@ -80,7 +80,7 @@ fn resolve_model(model_id: &str) -> GeminiModel {
 
 ---
 
-### Task 2: Wire UsageSummary through response structs and transcription loop
+### Task 2: Wire UsageSummary through response structs and transcription loop [x]
 
 **Skip if done:** `grep -c "usage_summary" src-tauri/src/commands.rs` returns a number > 0.
 

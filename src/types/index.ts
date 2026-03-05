@@ -54,6 +54,14 @@ export interface TranscriptionResult {
   segment_index: number;
   start_time: number;
   confidence: number;
+  tokens_used: number;
+}
+
+export interface UsageSummary {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
 }
 
 export interface FailedSegment {
@@ -67,6 +75,7 @@ export interface TranscribeSegmentsResponse {
   message: string;
   failed_segments: FailedSegment[];
   total_segments: number;
+  usage_summary?: UsageSummary;
 }
 
 export interface FullPipelineResponse {
@@ -75,6 +84,7 @@ export interface FullPipelineResponse {
   transcriptions: TranscriptionResult[];
   final_output: string;
   message: string;
+  usage_summary?: UsageSummary;
 }
 
 export interface SegmentInfo {

@@ -43,6 +43,15 @@ pub struct TranscriptionSegmentEvent {
     pub segment_name: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageUpdateEvent {
+    pub total_tokens: u32,
+    pub estimated_cost_usd: f64,
+    pub chunks_completed: usize,
+    pub chunks_total: usize,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ProcessingResult {
     pub success: bool,
@@ -715,6 +724,7 @@ pub struct TranscribeSegmentsResponse {
     pub message: String,
     pub failed_segments: Vec<FailedSegment>,
     pub total_segments: usize,
+    pub usage_summary: Option<crate::gemini::models::UsageSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -724,6 +734,7 @@ pub struct TranscriptionResult {
     pub segment_index: usize,
     pub start_time: f64,
     pub confidence: f32,
+    pub tokens_used: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -764,6 +775,7 @@ pub struct FullPipelineResponse {
     pub transcriptions: Vec<TranscriptionResult>,
     pub final_output: String,
     pub message: String,
+    pub usage_summary: Option<crate::gemini::models::UsageSummary>,
 }
 
 #[tauri::command]
@@ -795,8 +807,8 @@ pub async fn transcribe_segments(
         custom => Language::Custom(custom.to_string()),
     };
 
-    // Create Gemini client
-    let client = GeminiClient::new(api_key, model)
+    // Create Gemini client (clone model so we can use it for pricing later)
+    let client = GeminiClient::new(api_key, model.clone())
         .await
         .map_err(|e| format!("Failed to create Gemini client: {}", e))?;
 
@@ -837,6 +849,8 @@ pub async fn transcribe_segments(
     let mut transcriptions = Vec::new();
     let mut failed_segments: Vec<FailedSegment> = Vec::new();
     let total_segments = request.segments.len();
+    let mut total_prompt_tokens: u32 = 0;
+    let mut total_completion_tokens: u32 = 0;
 
     // Process each segment
     for (index, segment) in request.segments.iter().enumerate() {
@@ -888,8 +902,15 @@ pub async fn transcribe_segments(
         match engine.process_chunk(&audio_chunk, |_progress| {}).await {
             Ok(result) => {
                 let result_text_len = result.text.len();
+                let result_tokens_used = result.tokens_used;
                 let mut transcript_path = PathBuf::from(&segment.path);
                 transcript_path.set_extension("txt");
+
+                // Accumulate token usage
+                let estimated_completion = (result_text_len as u32) / 4;
+                let estimated_prompt = result_tokens_used.saturating_sub(estimated_completion);
+                total_prompt_tokens += estimated_prompt;
+                total_completion_tokens += estimated_completion;
 
                 let write_result = async {
                     if let Some(parent) = transcript_path.parent() {
@@ -911,6 +932,7 @@ pub async fn transcribe_segments(
                             segment_index: index,
                             start_time: segment.start_time,
                             confidence: result.confidence,
+                            tokens_used: result_tokens_used,
                         });
                         let _ = window.emit(
                             "transcription-segment-progress",
@@ -920,6 +942,22 @@ pub async fn transcribe_segments(
                                 status: "completed".to_string(),
                                 text_length: result_text_len,
                                 segment_name: segment_name.clone(),
+                            },
+                        );
+
+                        // Emit live usage update
+                        let _ = window.emit(
+                            "transcription-usage-update",
+                            UsageUpdateEvent {
+                                total_tokens: total_prompt_tokens + total_completion_tokens,
+                                estimated_cost_usd: {
+                                    let pricing = model.pricing();
+                                    let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
+                                    (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
+                                        + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m
+                                },
+                                chunks_completed: transcriptions.len(),
+                                chunks_total: total_segments,
                             },
                         );
                     }
@@ -984,12 +1022,27 @@ pub async fn transcribe_segments(
         format!("Successfully transcribed {} segments", transcriptions_count)
     };
 
+    let usage_summary = {
+        let total = total_prompt_tokens + total_completion_tokens;
+        let pricing = model.pricing();
+        let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
+        let cost = (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
+                 + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m;
+        Some(crate::gemini::models::UsageSummary {
+            prompt_tokens: total_prompt_tokens,
+            completion_tokens: total_completion_tokens,
+            total_tokens: total,
+            estimated_cost_usd: cost,
+        })
+    };
+
     Ok(TranscribeSegmentsResponse {
         success: !has_failures,
         transcriptions,
         message,
         failed_segments,
         total_segments,
+        usage_summary,
     })
 }
 
@@ -1239,6 +1292,7 @@ pub async fn restore_pipeline_state(
                             segment_index: trans.chunk_index,
                             start_time: trans.start_time,
                             confidence: 1.0,
+                            tokens_used: 0,
                         });
                     }
                 }
@@ -1413,6 +1467,7 @@ pub async fn run_full_transcription_pipeline(
         transcriptions: transcription_result.transcriptions,
         final_output,
         message: pipeline_message,
+        usage_summary: transcription_result.usage_summary,
     })
 }
 
