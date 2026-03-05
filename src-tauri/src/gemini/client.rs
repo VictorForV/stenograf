@@ -36,6 +36,8 @@ pub struct TranscriptionResponse {
     pub timestamps: Vec<Timestamp>,
     pub confidence: f32,
     pub tokens_used: u32,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
 }
 
 impl GeminiClient {
@@ -237,17 +239,18 @@ impl GeminiClient {
         let confidence = 0.95;
 
         // Extract token usage
-        let tokens_used = response
-            .usage_metadata
-            .as_ref()
-            .and_then(|usage| usage.total_token_count)
-            .unwrap_or(0);
+        let usage = response.usage_metadata.as_ref();
+        let prompt_tokens = usage.and_then(|u| u.prompt_token_count).unwrap_or(0);
+        let completion_tokens = usage.and_then(|u| u.candidates_token_count).unwrap_or(0);
+        let tokens_used = usage.and_then(|u| u.total_token_count).unwrap_or(prompt_tokens + completion_tokens);
 
         Ok(TranscriptionResponse {
             text,
             timestamps,
             confidence,
             tokens_used,
+            prompt_tokens,
+            completion_tokens,
         })
     }
 

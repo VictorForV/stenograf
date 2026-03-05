@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum GeminiModel {
     Flash25Lite,     // gemini-2.5-flash-lite
     Flash25,         // gemini-2.5-flash (default)
@@ -135,6 +135,8 @@ impl GeminiModel {
     }
 
     pub fn from_id(model_id: &str) -> Self {
+        // Strip "models/" prefix to avoid double-prefixing in endpoint()
+        let model_id = model_id.strip_prefix("models/").unwrap_or(model_id);
         match model_id {
             "gemini-2.5-flash-lite" => Self::Flash25Lite,
             "gemini-2.5-flash" => Self::Flash25,
@@ -467,6 +469,12 @@ mod tests {
         assert!(matches!(GeminiModel::from_id("gemini-1.5-flash"), GeminiModel::Flash25));
         // Custom
         assert!(matches!(GeminiModel::from_id("unknown-model"), GeminiModel::Custom(_)));
+        // models/ prefix stripping
+        assert_eq!(GeminiModel::from_id("models/gemini-2.5-flash"), GeminiModel::Flash25);
+        assert_eq!(
+            GeminiModel::from_id("models/my-custom-model"),
+            GeminiModel::Custom("my-custom-model".to_string())
+        );
     }
 
     #[test]

@@ -48,6 +48,8 @@ pub struct ChunkTranscription {
     pub confidence: f32,
     pub timestamps: Vec<Timestamp>,
     pub tokens_used: u32,
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
     pub chunk_index: usize,
 }
 
@@ -522,6 +524,8 @@ impl TranscriptionEngine {
             confidence: if had_loop { 0.0 } else { response.confidence },
             timestamps: adjusted_timestamps,
             tokens_used: response.tokens_used,
+            prompt_tokens: response.prompt_tokens,
+            completion_tokens: response.completion_tokens,
             chunk_index: chunk.index,
         })
     }

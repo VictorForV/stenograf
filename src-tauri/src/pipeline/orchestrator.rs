@@ -439,17 +439,9 @@ impl TranscriptionPipeline {
 
             let transcription = engine.process_chunk(chunk, progress_callback).await?;
 
-            // Accumulate token usage (use char count, not byte count, for better estimates with non-ASCII text)
-            let estimated_completion = (transcription.text.chars().count() as u32) / 4;
-            // Cap estimate at API-reported total to avoid overcounting
-            let estimated_completion = if transcription.tokens_used > 0 {
-                estimated_completion.min(transcription.tokens_used)
-            } else {
-                estimated_completion
-            };
-            let estimated_prompt = transcription.tokens_used.saturating_sub(estimated_completion);
-            total_prompt_tokens += estimated_prompt;
-            total_completion_tokens += estimated_completion;
+            // Accumulate token usage from API-reported counts
+            total_prompt_tokens += transcription.prompt_tokens;
+            total_completion_tokens += transcription.completion_tokens;
 
             // Emit usage update event
             let _ = self.emit(

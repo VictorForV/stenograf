@@ -918,16 +918,13 @@ pub async fn transcribe_segments(
         match engine.process_chunk(&audio_chunk, |_progress| {}).await {
             Ok(result) => {
                 let result_text_len = result.text.len();
-                let result_text_chars = result.text.chars().count();
                 let result_tokens_used = result.tokens_used;
                 let mut transcript_path = PathBuf::from(&segment.path);
                 transcript_path.set_extension("txt");
 
-                // Accumulate token usage (use char count, not byte count, for better estimates with non-ASCII text)
-                let estimated_completion = (result_text_chars as u32) / 4;
-                let estimated_prompt = result_tokens_used.saturating_sub(estimated_completion);
-                total_prompt_tokens += estimated_prompt;
-                total_completion_tokens += estimated_completion;
+                // Accumulate token usage from API-reported counts
+                total_prompt_tokens += result.prompt_tokens;
+                total_completion_tokens += result.completion_tokens;
 
                 let write_result = async {
                     if let Some(parent) = transcript_path.parent() {
