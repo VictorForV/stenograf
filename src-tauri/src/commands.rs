@@ -785,13 +785,7 @@ pub async fn transcribe_segments(
         .map_err(|e| format!("Failed to get API key: {}", e))?;
 
     // Parse model
-    let model = match request.model.as_str() {
-        "gemini-2.5-flash" => GeminiModel::Flash25,
-        "gemini-2.0-flash" => GeminiModel::Flash20,
-        "gemini-2.0-flash-8b" => GeminiModel::Flash20_8B,
-        other if other.starts_with("models/") => GeminiModel::Custom(other.to_string()),
-        _ => GeminiModel::Flash25,
-    };
+    let model = GeminiModel::from_id(request.model.as_str());
 
     // Parse language
     let language = match request.language.as_str() {

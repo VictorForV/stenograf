@@ -682,15 +682,7 @@ impl TranscriptionPipeline {
     }
 
     fn resolve_model(model_id: &str) -> GeminiModel {
-        match model_id {
-            "gemini-2.5-flash" => GeminiModel::Flash25,
-            "gemini-2.0-flash" => GeminiModel::Flash20,
-            "gemini-2.0-flash-8b" => GeminiModel::Flash20_8B,
-            // Обратная совместимость со старыми названиями
-            "gemini-1.5-flash" => GeminiModel::Flash25,
-            other if other.starts_with("models/") => GeminiModel::Custom(other.to_string()),
-            other => GeminiModel::Custom(other.to_string()),
-        }
+        GeminiModel::from_id(model_id)
     }
 
     fn resolve_language(language: Option<&str>) -> Language {

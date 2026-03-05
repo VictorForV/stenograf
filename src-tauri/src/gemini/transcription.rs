@@ -311,7 +311,7 @@ impl TranscriptionEngine {
             mime_type,
             prompt,
             temperature: self.options.temperature,
-            max_output_tokens: 16384, // Increased for longer audio segments (30 min chunks)
+            max_output_tokens: self.client.get_model().max_output_tokens(),
             system_instruction,
         };
 

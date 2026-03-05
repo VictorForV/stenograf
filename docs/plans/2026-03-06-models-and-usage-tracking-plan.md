@@ -1,320 +1,99 @@
 # Models Update & API Usage Tracking — Implementation Plan
 
-> **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
-
 **Goal:** Replace deprecated Gemini models with current ones (2.5 stable + 3.x preview), add custom model support in UI, and show live + final token usage with approximate cost.
-
-**Architecture:** Update GeminiModel enum with 6 models + pricing metadata, wire UsageSummary through Tauri events and response structs, display live cost under progress bar and final cost in summary.
-
-**Tech Stack:** Rust (Tauri backend), TypeScript (frontend), Tauri events for live updates.
 
 **Design doc:** `docs/plans/2026-03-05-models-and-usage-tracking-design.md`
 
 ---
 
-### Task 1: Update GeminiModel enum and pricing metadata
+## ALREADY DONE — DO NOT REDO
 
-**Files:**
-- Modify: `src-tauri/src/gemini/models.rs`
-
-**Step 1: Replace enum variants and add pricing**
-
-Replace the current `GeminiModel` enum and its impls with:
-
-```rust
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum GeminiModel {
-    Flash25Lite,     // gemini-2.5-flash-lite
-    Flash25,         // gemini-2.5-flash (default)
-    Pro25,           // gemini-2.5-pro
-    Flash31Lite,     // gemini-3.1-flash-lite-preview
-    Flash3,          // gemini-3-flash-preview
-    Pro31,           // gemini-3.1-pro-preview
-    Custom(String),  // User-specified model ID
-}
-```
-
-Add a `ModelPricing` struct:
-
-```rust
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelPricing {
-    /// Cost per 1M input tokens (text)
-    pub input_text_per_m: f64,
-    /// Cost per 1M input tokens (audio); None means use text rate (approximate)
-    pub input_audio_per_m: Option<f64>,
-    /// Cost per 1M output tokens
-    pub output_per_m: f64,
-}
-```
-
-Update `endpoint()`:
-
-```rust
-impl GeminiModel {
-    pub fn endpoint(&self) -> String {
-        let model_id = match self {
-            Self::Flash25Lite => "gemini-2.5-flash-lite",
-            Self::Flash25 => "gemini-2.5-flash",
-            Self::Pro25 => "gemini-2.5-pro",
-            Self::Flash31Lite => "gemini-3.1-flash-lite-preview",
-            Self::Flash3 => "gemini-3-flash-preview",
-            Self::Pro31 => "gemini-3.1-pro-preview",
-            Self::Custom(id) => id.as_str(),
-        };
-        format!("models/{}:generateContent", model_id)
-    }
-}
-```
-
-Note: `endpoint()` return type changes from `&str` to `String`. Update callers in `client.rs` accordingly (the format! in `transcribe_audio` and `test_connection` already takes `&str` via `.endpoint()` — just ensure it compiles with `String`).
-
-Update `display_name()`:
-
-```rust
-pub fn display_name(&self) -> &str {
-    match self {
-        Self::Flash25Lite => "Gemini 2.5 Flash Lite",
-        Self::Flash25 => "Gemini 2.5 Flash",
-        Self::Pro25 => "Gemini 2.5 Pro",
-        Self::Flash31Lite => "Gemini 3.1 Flash Lite (Preview)",
-        Self::Flash3 => "Gemini 3 Flash (Preview)",
-        Self::Pro31 => "Gemini 3.1 Pro (Preview)",
-        Self::Custom(_) => "Custom Model",
-    }
-}
-```
-
-Add `pricing()`:
-
-```rust
-pub fn pricing(&self) -> ModelPricing {
-    match self {
-        Self::Flash25Lite => ModelPricing {
-            input_text_per_m: 0.10,
-            input_audio_per_m: Some(0.30),
-            output_per_m: 0.40,
-        },
-        Self::Flash25 => ModelPricing {
-            input_text_per_m: 0.30,
-            input_audio_per_m: Some(1.00),
-            output_per_m: 2.50,
-        },
-        Self::Pro25 => ModelPricing {
-            input_text_per_m: 1.25,
-            input_audio_per_m: None, // approximate: use text rate
-            output_per_m: 10.00,
-        },
-        Self::Flash31Lite => ModelPricing {
-            input_text_per_m: 0.25,
-            input_audio_per_m: Some(0.50),
-            output_per_m: 1.50,
-        },
-        Self::Flash3 => ModelPricing {
-            input_text_per_m: 0.50,
-            input_audio_per_m: Some(1.00),
-            output_per_m: 3.00,
-        },
-        Self::Pro31 => ModelPricing {
-            input_text_per_m: 2.00,
-            input_audio_per_m: None, // approximate: use text rate
-            output_per_m: 12.00,
-        },
-        Self::Custom(_) => ModelPricing {
-            input_text_per_m: 0.0,
-            input_audio_per_m: None,
-            output_per_m: 0.0,
-        },
-    }
-}
-```
-
-Update `max_output_tokens()` — add new method:
-
-```rust
-pub fn max_output_tokens(&self) -> u32 {
-    match self {
-        Self::Custom(_) => 8_192,
-        _ => 65_536, // All 2.5+ and 3.x models support 65K output
-    }
-}
-```
-
-Update `is_free_tier()`:
-
-```rust
-pub fn is_free_tier(&self) -> bool {
-    matches!(self, Self::Flash25Lite | Self::Flash25 | Self::Pro25 | Self::Flash31Lite | Self::Flash3)
-    // Pro31 has NO free tier
-}
-```
-
-Update `get_limits()` to use reasonable defaults for all models (the exact RPM/TPM are not published by Google, so use conservative estimates):
-
-```rust
-pub fn get_limits(&self) -> ModelLimits {
-    match self {
-        Self::Custom(_) => ModelLimits::default(),
-        Self::Pro25 | Self::Pro31 => ModelLimits {
-            requests_per_minute: 150,
-            tokens_per_minute: 2_000_000,
-            requests_per_day: u32::MAX,
-        },
-        _ => ModelLimits {  // All flash models
-            requests_per_minute: 1000,
-            tokens_per_minute: 4_000_000,
-            requests_per_day: u32::MAX,
-        },
-    }
-}
-```
-
-**Step 2: Update tests in models.rs**
-
-Replace all existing tests to match the new enum variants. Key tests:
-- `test_model_endpoints` — verify all 6 models produce correct endpoint strings
-- `test_model_display_names` — verify display names
-- `test_is_free_tier` — Pro31 should return false, others true (except Custom)
-- `test_model_pricing` — verify pricing for each model
-- `test_max_output_tokens` — verify 65536 for named models, 8192 for Custom
-- `test_custom_model_endpoint` — `Custom("my-model".into())` should produce `models/my-model:generateContent`
-- Keep the serialization tests for GeminiRequest as-is
-
-**Step 3: Run tests**
-
-```bash
-cd src-tauri && cargo test
-```
-
-All tests must pass.
-
-**Step 4: Commit**
-
-```bash
-git add src-tauri/src/gemini/models.rs
-git commit -m "feat: update GeminiModel enum with 2.5/3.x models and pricing"
-```
+`src-tauri/src/gemini/models.rs` is fully updated:
+- GeminiModel enum has 6 variants + Custom(String)
+- ModelPricing struct, pricing() method
+- UsageSummary struct
+- endpoint(), display_name(), max_output_tokens(), is_free_tier(), get_limits()
+- from_id() with legacy migrations
+- All tests pass
 
 ---
 
-### Task 2: Add UsageSummary struct and wire through responses
+## HOW TO USE THIS PLAN
+
+1. Read the tasks below in order (Task 1 → Task 6).
+2. For each task, run its **"Skip if done"** check first. If the check passes, skip to the next task.
+3. If the check fails, implement the task, run its verification, commit, and move to the next.
+4. After all tasks are done, output `<promise>ALL TASKS COMPLETE</promise>`.
+
+---
+
+### Task 1: Fix model resolution in commands.rs and orchestrator.rs [x]
+
+The code currently does not compile because `commands.rs` and `orchestrator.rs` reference deleted enum variants (`GeminiModel::Flash20`, `GeminiModel::Flash20_8B`).
+
+**Skip if done:** `cd src-tauri && cargo check 2>&1 | grep -c "error"` returns `0`.
 
 **Files:**
-- Modify: `src-tauri/src/gemini/models.rs` (add UsageSummary)
-- Modify: `src-tauri/src/commands.rs` (add to response structs)
+- `src-tauri/src/commands.rs`
+- `src-tauri/src/pipeline/orchestrator.rs`
 
-**Step 1: Add UsageSummary to models.rs**
+**What to do:**
 
+1. In `commands.rs`, find the model match block (around line 788):
 ```rust
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageSummary {
-    pub prompt_tokens: u32,
-    pub completion_tokens: u32,
-    pub total_tokens: u32,
-    pub estimated_cost_usd: f64,
-}
-```
-
-**Step 2: Add `tokens_used` to TranscriptionResult in commands.rs**
-
-In commands.rs, modify `TranscriptionResult`:
-
-```rust
-pub struct TranscriptionResult {
-    pub path: String,
-    pub text: String,
-    pub segment_index: usize,
-    pub start_time: f64,
-    pub confidence: f32,
-    pub tokens_used: u32,  // NEW
-}
-```
-
-Add `usage_summary` to both response structs:
-
-```rust
-pub struct TranscribeSegmentsResponse {
-    pub success: bool,
-    pub transcriptions: Vec<TranscriptionResult>,
-    pub message: String,
-    pub failed_segments: Vec<FailedSegment>,
-    pub total_segments: usize,
-    pub usage_summary: Option<UsageSummary>,  // NEW
-}
-
-pub struct FullPipelineResponse {
-    pub success: bool,
-    pub segments: Vec<SegmentInfo>,
-    pub transcriptions: Vec<TranscriptionResult>,
-    pub final_output: String,
-    pub message: String,
-    pub usage_summary: Option<UsageSummary>,  // NEW
-}
-```
-
-**Step 3: Wire tokens through the transcription loop in commands.rs**
-
-In `transcribe_segments` (around line 894), after `engine.process_chunk` succeeds, capture `result.tokens_used` into the `TranscriptionResult`. Accumulate totals:
-
-```rust
-// Before the loop:
-let mut total_prompt_tokens: u32 = 0;
-let mut total_completion_tokens: u32 = 0;
-
-// After each successful chunk:
-// result.tokens_used is total; prompt/completion split isn't available from Gemini,
-// so approximate: prompt = total - (text.len() / 4), completion = text.len() / 4
-let estimated_completion = (result.text.len() as u32) / 4;
-let estimated_prompt = result.tokens_used.saturating_sub(estimated_completion);
-total_prompt_tokens += estimated_prompt;
-total_completion_tokens += estimated_completion;
-```
-
-At the end, compute usage summary using model pricing:
-
-```rust
-let usage_summary = {
-    let total = total_prompt_tokens + total_completion_tokens;
-    let pricing = model.pricing();
-    let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
-    let cost = (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
-             + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m;
-    Some(UsageSummary {
-        prompt_tokens: total_prompt_tokens,
-        completion_tokens: total_completion_tokens,
-        total_tokens: total,
-        estimated_cost_usd: cost,
-    })
+let model = match request.model.as_str() {
+    "gemini-2.5-flash" => GeminiModel::Flash25,
+    "gemini-2.0-flash" => GeminiModel::Flash20,
+    "gemini-2.0-flash-8b" => GeminiModel::Flash20_8B,
+    other if other.starts_with("models/") => GeminiModel::Custom(other.to_string()),
+    _ => GeminiModel::Flash25,
 };
 ```
-
-Include `usage_summary` in the returned `TranscribeSegmentsResponse`.
-
-**Step 4: Compile and test**
-
-```bash
-cd src-tauri && cargo test
+Replace it with:
+```rust
+let model = GeminiModel::from_id(request.model.as_str());
 ```
 
-Fix any compilation errors (there will be struct construction sites that need the new fields).
-
-**Step 5: Commit**
-
-```bash
-git add src-tauri/src/gemini/models.rs src-tauri/src/commands.rs
-git commit -m "feat: add UsageSummary and wire token tracking through responses"
+2. In `orchestrator.rs`, find `fn resolve_model` (around line 684):
+```rust
+fn resolve_model(model_id: &str) -> GeminiModel {
+    match model_id {
+        "gemini-2.5-flash" => GeminiModel::Flash25,
+        "gemini-2.0-flash" => GeminiModel::Flash20,
+        "gemini-2.0-flash-8b" => GeminiModel::Flash20_8B,
+        ...
+    }
+}
 ```
+Replace the entire body with:
+```rust
+fn resolve_model(model_id: &str) -> GeminiModel {
+    GeminiModel::from_id(model_id)
+}
+```
+
+3. In `transcription.rs`, find any hardcoded `max_output_tokens: 16_384` and replace with `model.max_output_tokens()`. If the model isn't accessible at that scope, keep the hardcoded value for now.
+
+**Verify:** `cd src-tauri && cargo check && cargo test`
+
+**Commit:** `git add src-tauri/src/commands.rs src-tauri/src/pipeline/orchestrator.rs src-tauri/src/gemini/transcription.rs && git commit -m "refactor: use GeminiModel::from_id() in commands.rs and orchestrator.rs"`
 
 ---
 
-### Task 3: Emit live usage Tauri event
+### Task 2: Wire UsageSummary through response structs and transcription loop
+
+**Skip if done:** `grep -c "usage_summary" src-tauri/src/commands.rs` returns a number > 0.
 
 **Files:**
-- Modify: `src-tauri/src/commands.rs`
+- `src-tauri/src/commands.rs`
 
-**Step 1: Add UsageUpdateEvent struct**
+**What to do:**
 
+1. Add `tokens_used: u32` field to `TranscriptionResult` struct (around line 721).
+
+2. Add `usage_summary: Option<UsageSummary>` to `TranscribeSegmentsResponse` (around line 712) and `FullPipelineResponse` (around line 761). Import `UsageSummary` from `crate::gemini::models`.
+
+3. Add `UsageUpdateEvent` struct:
 ```rust
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -326,10 +105,23 @@ pub struct UsageUpdateEvent {
 }
 ```
 
-**Step 2: Emit after each successful chunk**
+4. In `transcribe_segments` function, before the segment loop, add accumulators:
+```rust
+let mut total_prompt_tokens: u32 = 0;
+let mut total_completion_tokens: u32 = 0;
+```
 
-In the transcription loop in `transcribe_segments`, after updating token accumulators, emit:
+5. After each successful `engine.process_chunk` (around line 894), capture tokens and emit event:
+```rust
+// After Ok(result):
+let estimated_completion = (result.text.len() as u32) / 4;
+let estimated_prompt = result.tokens_used.saturating_sub(estimated_completion);
+total_prompt_tokens += estimated_prompt;
+total_completion_tokens += estimated_completion;
+```
+Add `tokens_used: result.tokens_used` when constructing `TranscriptionResult` (around line 914).
 
+6. After accumulating tokens, emit a usage update event:
 ```rust
 let _ = window.emit(
     "transcription-usage-update",
@@ -347,110 +139,71 @@ let _ = window.emit(
 );
 ```
 
-**Step 3: Do the same in the full pipeline path**
-
-Check `orchestrator.rs` for where it emits segment progress events, and add usage tracking there too. The orchestrator uses `TranscriptionEngine::process_chunk` which returns `ChunkTranscription` with `tokens_used`. Accumulate and emit similarly.
-
-**Step 4: Compile**
-
-```bash
-cd src-tauri && cargo test
+7. At the end of the function, before returning, compute the final usage summary:
+```rust
+let usage_summary = {
+    let total = total_prompt_tokens + total_completion_tokens;
+    let pricing = model.pricing();
+    let input_rate = pricing.input_audio_per_m.unwrap_or(pricing.input_text_per_m);
+    let cost = (total_prompt_tokens as f64 / 1_000_000.0) * input_rate
+             + (total_completion_tokens as f64 / 1_000_000.0) * pricing.output_per_m;
+    Some(UsageSummary {
+        prompt_tokens: total_prompt_tokens,
+        completion_tokens: total_completion_tokens,
+        total_tokens: total,
+        estimated_cost_usd: cost,
+    })
+};
 ```
+Include `usage_summary` in the returned `TranscribeSegmentsResponse`.
 
-**Step 5: Commit**
+8. Fix all struct construction sites that now require the new fields (`tokens_used`, `usage_summary`). For `FullPipelineResponse`, set `usage_summary: None` for now (pipeline path gets its own tracking in Task 3).
 
-```bash
-git add src-tauri/src/commands.rs src-tauri/src/pipeline/orchestrator.rs
-git commit -m "feat: emit transcription-usage-update event after each chunk"
-```
+**Verify:** `cd src-tauri && cargo check && cargo test`
+
+**Commit:** `git add src-tauri/src/commands.rs && git commit -m "feat: wire UsageSummary and live usage events through transcription loop"`
 
 ---
 
-### Task 4: Update model mappings in commands.rs and orchestrator.rs
+### Task 3: Add usage tracking to pipeline orchestrator
+
+**Skip if done:** `grep -c "usage_summary\|UsageUpdateEvent\|transcription-usage-update" src-tauri/src/pipeline/orchestrator.rs` returns a number > 0.
 
 **Files:**
-- Modify: `src-tauri/src/commands.rs` (line ~788)
-- Modify: `src-tauri/src/pipeline/orchestrator.rs` (line ~684)
+- `src-tauri/src/pipeline/orchestrator.rs`
 
-**Step 1: Update both model resolution functions**
+**What to do:**
 
-Both functions should use the same mapping. Replace the match arms:
+The orchestrator already has `transcription.tokens_used` available (around line 451). Add token accumulation and event emission similar to Task 2:
 
-```rust
-fn resolve_model(model_id: &str) -> GeminiModel {
-    match model_id {
-        "gemini-2.5-flash-lite" => GeminiModel::Flash25Lite,
-        "gemini-2.5-flash" => GeminiModel::Flash25,
-        "gemini-2.5-pro" => GeminiModel::Pro25,
-        "gemini-3.1-flash-lite-preview" => GeminiModel::Flash31Lite,
-        "gemini-3-flash-preview" => GeminiModel::Flash3,
-        "gemini-3.1-pro-preview" => GeminiModel::Pro31,
-        // Legacy migrations
-        "gemini-2.0-flash" => GeminiModel::Flash25,
-        "gemini-2.0-flash-8b" => GeminiModel::Flash25Lite,
-        "gemini-1.5-flash" => GeminiModel::Flash25,
-        // Custom model — normalize bare ID
-        other => GeminiModel::Custom(other.to_string()),
-    }
-}
-```
+1. Add token accumulators before the transcription chunk loop.
+2. After each successful chunk, accumulate tokens and emit `transcription-usage-update` via the event channel.
+3. At the end, include usage_summary in the response if the orchestrator builds `FullPipelineResponse`.
 
-In `commands.rs` (the match at line ~788), apply the same mapping inline since there's no `resolve_model` function there — it's a direct match. Or extract it into a shared function on `GeminiModel`:
+Note: The orchestrator uses `PipelineEvent` enum and an `event_tx` channel. You may need to either:
+- Add a new `PipelineEvent::UsageUpdate { ... }` variant, or
+- Emit the Tauri event directly if a `Window` handle is available, or
+- Pass usage data back through the return value.
 
-```rust
-// In models.rs — add this method:
-impl GeminiModel {
-    pub fn from_id(model_id: &str) -> Self {
-        match model_id {
-            "gemini-2.5-flash-lite" => Self::Flash25Lite,
-            "gemini-2.5-flash" => Self::Flash25,
-            "gemini-2.5-pro" => Self::Pro25,
-            "gemini-3.1-flash-lite-preview" => Self::Flash31Lite,
-            "gemini-3-flash-preview" => Self::Flash3,
-            "gemini-3.1-pro-preview" => Self::Pro31,
-            // Legacy migrations
-            "gemini-2.0-flash" => Self::Flash25,
-            "gemini-2.0-flash-8b" | "gemini-2.0-flash-lite" => Self::Flash25Lite,
-            "gemini-1.5-flash" => Self::Flash25,
-            // Custom
-            other => Self::Custom(other.to_string()),
-        }
-    }
-}
-```
+Check how the orchestrator currently communicates with the frontend and follow the same pattern.
 
-Then use `GeminiModel::from_id(&request.model)` in both `commands.rs` and `orchestrator.rs`, removing duplicated match blocks.
+**Verify:** `cd src-tauri && cargo check && cargo test`
 
-**Step 2: Update max_output_tokens usage**
-
-In `transcription.rs`, where `TranscriptionRequest` is built (look for `max_output_tokens: 16_384`), replace with `model.max_output_tokens()`. This is in the `process_chunk` method of `TranscriptionEngine` — trace from the client's `transcribe_with_retry` call.
-
-Also check `commands.rs` for any hardcoded `16384` or `16_384`.
-
-**Step 3: Compile and test**
-
-```bash
-cd src-tauri && cargo test
-```
-
-**Step 4: Commit**
-
-```bash
-git add src-tauri/src/gemini/models.rs src-tauri/src/commands.rs src-tauri/src/pipeline/orchestrator.rs src-tauri/src/gemini/transcription.rs
-git commit -m "refactor: centralize model resolution with GeminiModel::from_id()"
-```
+**Commit:** `git add src-tauri/src/pipeline/orchestrator.rs && git commit -m "feat: add usage tracking to pipeline orchestrator"`
 
 ---
 
-### Task 5: Update frontend — HTML model selector
+### Task 4: Update frontend HTML — model selector and usage display
+
+**Skip if done:** `grep -c "optgroup" src/index.html` returns a number > 0.
 
 **Files:**
-- Modify: `src/index.html` (lines ~129-133)
+- `src/index.html`
+- `src/style.css` (note: the file is `style.css`, NOT `styles.css`)
 
-**Step 1: Replace model select options**
+**What to do:**
 
-Replace the current `<select id="transcribeModelSelect">` contents with:
-
+1. In `src/index.html`, replace the `<select id="transcribeModelSelect">` and its options (lines ~129-133):
 ```html
 <select class="form-input" id="transcribeModelSelect">
   <optgroup label="Stable">
@@ -468,41 +221,55 @@ Replace the current `<select id="transcribeModelSelect">` contents with:
 <input type="text" class="form-input" id="customModelInput" placeholder="Введите model ID (например gemini-2.5-flash)" style="display: none; margin-top: 8px;">
 ```
 
-**Step 2: Add usage display area**
-
-After the transcription progress bar (find `transcribeProgressText` or `transcribeProgressFill` in HTML), add:
-
+2. After the transcription progress text (after `<p class="progress-text" id="transcribeProgressText">`, around line 285), add:
 ```html
 <div id="transcriptionUsage" class="usage-display" style="display: none;">
   <span id="usageTokens"></span> | <span id="usageCost"></span>
 </div>
 ```
 
-Also add a usage summary area in the results/final output section (near where final_output is shown):
-
+3. After the transcription results div (`id="transcribeResults"`, around line 288), add:
 ```html
 <div id="finalUsageSummary" class="usage-summary" style="display: none;"></div>
 ```
 
-**Step 3: Commit**
+4. In `src/style.css`, add at the end:
+```css
+.usage-display {
+    font-size: 0.85em;
+    color: var(--text-secondary, #888);
+    margin-top: 4px;
+    font-variant-numeric: tabular-nums;
+}
 
-```bash
-git add src/index.html
-git commit -m "feat: update model selector with optgroups and usage display areas"
+.usage-summary {
+    font-size: 0.85em;
+    color: var(--text-secondary, #888);
+    margin-top: 8px;
+    padding: 8px 12px;
+    background: var(--bg-secondary, #f5f5f5);
+    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+}
 ```
+
+**Verify:** Open `src/index.html` and visually confirm the model selector HTML has optgroups and the usage display divs exist.
+
+**Commit:** `git add src/index.html src/style.css && git commit -m "feat: update model selector with optgroups and add usage display areas"`
 
 ---
 
-### Task 6: Update frontend — TypeScript logic
+### Task 5: Update frontend TypeScript — model logic, usage events, settings migration
+
+**Skip if done:** `grep -c "transcription-usage-update" src/main.ts` returns a number > 0.
 
 **Files:**
-- Modify: `src/main.ts`
-- Modify: `src/services/PersistService.ts`
+- `src/main.ts`
+- `src/services/PersistService.ts`
 
-**Step 1: Add settings migration in PersistService.ts**
+**What to do:**
 
-In `PersistService.getSettings()`, after retrieving stored settings, migrate old model IDs:
-
+1. **PersistService.ts** — In `getSettings()` (around line 89), add model migration after retrieving stored settings:
 ```typescript
 async getSettings(): Promise<PipelineSettings> {
     const stored = this.getStoredSettings();
@@ -524,8 +291,7 @@ async getSettings(): Promise<PipelineSettings> {
 }
 ```
 
-**Step 2: Update getModelShortLabel in main.ts**
-
+2. **main.ts** — Update `getModelShortLabel` (around line 391):
 ```typescript
 private getModelShortLabel(modelId: string): string {
     const map: Record<string, string> = {
@@ -540,10 +306,7 @@ private getModelShortLabel(modelId: string): string {
 }
 ```
 
-**Step 3: Handle custom model input toggle in main.ts**
-
-Add event listener for model select change (in `bindSettingsWatchers` or `initUI`):
-
+3. **main.ts** — Add custom model input toggle. In `bindSettingsWatchers` (or nearby), add:
 ```typescript
 const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
 const customInput = document.getElementById('customModelInput') as HTMLInputElement;
@@ -563,10 +326,9 @@ customInput.addEventListener('input', () => {
 });
 ```
 
-When loading settings, if the model value doesn't match any option in select, set select to "custom" and populate the input:
-
+4. **main.ts** — When loading settings, handle custom model select value:
 ```typescript
-// In loadSettings():
+// In loadSettings() where model select value is set:
 const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
 const customInput = document.getElementById('customModelInput') as HTMLInputElement;
 const optionExists = Array.from(modelSelect.options).some(o => o.value === s.model);
@@ -580,10 +342,15 @@ if (optionExists) {
 }
 ```
 
-**Step 4: Listen for usage update events**
+5. **main.ts** — When collecting settings to send to backend, use custom input value if custom is selected:
+Find where `model` is read from the select (around line 503 and 616). Update to:
+```typescript
+const modelSelect = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+const customInput = document.getElementById('customModelInput') as HTMLInputElement;
+const model = modelSelect.value === 'custom' ? customInput.value.trim() : modelSelect.value;
+```
 
-Add listener in the event setup section (near `transcription-segment-progress` listener):
-
+6. **main.ts** — Listen for usage update events. Add near the `transcription-segment-progress` listener:
 ```typescript
 interface UsageUpdateEvent {
     totalTokens: number;
@@ -606,10 +373,7 @@ this.unlisteners.push(await this.listen<UsageUpdateEvent>(
 ));
 ```
 
-**Step 5: Display final usage summary**
-
-After receiving the pipeline/transcription response, read `usage_summary` from the response and show it:
-
+7. **main.ts** — Display final usage summary after receiving transcription response:
 ```typescript
 if (response.usage_summary) {
     const u = response.usage_summary;
@@ -619,94 +383,33 @@ if (response.usage_summary) {
 }
 ```
 
-**Step 6: Reset usage display when starting a new transcription**
-
-At the beginning of the pipeline start function, hide the usage elements:
-
+8. **main.ts** — Reset usage display when starting a new transcription:
 ```typescript
 document.getElementById('transcriptionUsage')!.style.display = 'none';
 document.getElementById('finalUsageSummary')!.style.display = 'none';
 ```
 
-**Step 7: Commit**
+**Verify:** `npx tsc --noEmit` (or however the project checks TS types)
 
-```bash
-git add src/main.ts src/services/PersistService.ts
-git commit -m "feat: frontend usage display, custom model input, settings migration"
-```
+**Commit:** `git add src/main.ts src/services/PersistService.ts && git commit -m "feat: frontend usage display, custom model input, settings migration"`
 
 ---
 
-### Task 7: Add minimal CSS for usage display
+### Task 6: Final verification and build
 
-**Files:**
-- Modify: `src/styles.css` (or wherever styles live — find the file)
+**Skip if done:** `cd src-tauri && cargo build 2>&1 | grep -c "error"` returns `0` AND all the checks below pass.
 
-**Step 1: Add styles**
+**Steps:**
 
-```css
-.usage-display {
-    font-size: 0.85em;
-    color: var(--text-secondary, #888);
-    margin-top: 4px;
-    font-variant-numeric: tabular-nums;
-}
+1. `cd src-tauri && cargo test` — all tests must pass.
+2. `cd src-tauri && cargo build` — must compile without errors.
+3. Check TypeScript compilation if build script exists (try `npm run build` or `npx tsc --noEmit` in project root).
+4. If any step fails, fix the issue and re-run.
 
-.usage-summary {
-    font-size: 0.85em;
-    color: var(--text-secondary, #888);
-    margin-top: 8px;
-    padding: 8px 12px;
-    background: var(--bg-secondary, #f5f5f5);
-    border-radius: 6px;
-    font-variant-numeric: tabular-nums;
-}
+**Commit (only if fixes were needed):** `git add -A && git commit -m "fix: address issues found in final verification"`
+
+After all checks pass, output:
+
 ```
-
-**Step 2: Commit**
-
-```bash
-git add src/styles.css
-git commit -m "style: add usage display and summary styling"
-```
-
----
-
-### Task 8: Final verification
-
-**Step 1: Run all Rust tests**
-
-```bash
-cd src-tauri && cargo test
-```
-
-All tests must pass.
-
-**Step 2: Build the full app**
-
-```bash
-cd src-tauri && cargo build
-```
-
-Must compile without errors or warnings.
-
-**Step 3: Verify the TypeScript compiles**
-
-Check how the project builds frontend (likely `npm run build` or similar in root).
-
-**Step 4: Manual smoke test checklist**
-
-- [ ] Model selector shows 3 Stable + 3 Preview models in optgroups
-- [ ] Selecting "Custom model..." shows text input
-- [ ] Entering custom model ID persists in settings
-- [ ] Old model IDs in localStorage get migrated on load
-- [ ] During transcription, token count and cost update live below progress bar
-- [ ] After transcription completes, final summary shows total tokens and cost
-- [ ] Starting a new transcription resets the usage display
-
-**Step 5: Commit any remaining fixes**
-
-```bash
-git add -A
-git commit -m "fix: address issues found in final verification"
+<promise>ALL TASKS COMPLETE</promise>
 ```
