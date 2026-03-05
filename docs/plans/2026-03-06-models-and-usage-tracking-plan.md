@@ -193,7 +193,7 @@ Check how the orchestrator currently communicates with the frontend and follow t
 
 ---
 
-### Task 4: Update frontend HTML — model selector and usage display
+### Task 4: Update frontend HTML — model selector and usage display [x]
 
 **Skip if done:** `grep -c "optgroup" src/index.html` returns a number > 0.
 
