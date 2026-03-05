@@ -409,7 +409,13 @@ pub async fn export_merged_transcription(
             _ => "txt",
         };
 
-        let file_name_with_ext = if file_name.contains('.') {
+        let known_extensions = ["txt", "srt", "md"];
+        let file_name_with_ext = if file_name
+            .rsplit('.')
+            .next()
+            .map(|ext| known_extensions.contains(&ext))
+            .unwrap_or(false)
+        {
             file_name.clone()
         } else {
             format!("{}.{}", file_name, extension)
@@ -915,6 +921,7 @@ pub async fn transcribe_segments(
             Err(e) => {
                 let error_msg = format!("Failed to transcribe segment {}: {}", index, e);
                 log::warn!("{}", error_msg);
+                println!("TRANSCRIPTION ERROR: {}", error_msg);
                 failed_segments.push(FailedSegment {
                     index,
                     error: e.to_string(),
@@ -924,7 +931,7 @@ pub async fn transcribe_segments(
                     TranscriptionSegmentEvent {
                         index,
                         total: total_segments,
-                        status: "error".to_string(),
+                        status: format!("error: {}", e),
                         text_length: 0,
                         segment_name: segment_name.clone(),
                     },

@@ -37,6 +37,7 @@ interface SegmentStatus {
   name: string;
   status: 'waiting' | 'active' | 'completed' | 'error';
   textLength: number;
+  errorDetail?: string;
 }
 
 interface AppState {
@@ -961,7 +962,12 @@ class App {
       else if (status === 'completed') {
         seg.status = 'completed';
         seg.textLength = text_length;
-      } else if (status === 'error') seg.status = 'error';
+      } else if (status.startsWith('error')) {
+        seg.status = 'error';
+        // Extract error details if present (format: "error: description")
+        const errorDetail = status.startsWith('error: ') ? status.slice(7) : '';
+        if (errorDetail) seg.errorDetail = errorDetail;
+      }
     }
 
     // Update transcription progress text & bar
@@ -1005,7 +1011,8 @@ class App {
       } else if (seg.status === 'active') {
         statusText.textContent = 'обработка...';
       } else if (seg.status === 'error') {
-        statusText.textContent = 'ошибка';
+        statusText.textContent = seg.errorDetail ? `ошибка: ${seg.errorDetail}` : 'ошибка';
+        statusText.title = seg.errorDetail || '';
       }
 
       item.appendChild(icon);

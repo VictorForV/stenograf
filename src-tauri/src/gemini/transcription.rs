@@ -314,9 +314,17 @@ impl TranscriptionEngine {
         // Post-process transcription
         let processed = self.post_process(response, chunk)?;
 
-        // Update context for next chunk
-        let context = processed.get_context_tail(self.options.context_window);
-        self.context_manager.update_context(context);
+        // Update context for next chunk, but skip if loop was detected (confidence == 0.0)
+        if processed.confidence > 0.0 {
+            let context = processed.get_context_tail(self.options.context_window);
+            self.context_manager.update_context(context);
+        } else {
+            log::warn!(
+                "Skipping context update for chunk {} due to low confidence (possible loop)",
+                chunk.index
+            );
+            self.context_manager.clear_context();
+        }
 
         Ok(processed)
     }
@@ -345,7 +353,9 @@ impl TranscriptionEngine {
             let is_russian = matches!(self.options.language, Language::Russian);
 
             if is_russian {
-                prompt.push_str("\n\nИДЕНТИФИКАЦИЯ СПИКЕРОВ:\n");
+                prompt.push_str("\n\nОБЯЗАТЕЛЬНЫЙ ФОРМАТ ВЫВОДА — каждая строка ДОЛЖНА начинаться с имени спикера:\n");
+                prompt.push_str("[таймкод] Имя спикера: текст\n\n");
+                prompt.push_str("ИДЕНТИФИКАЦИЯ СПИКЕРОВ:\n");
                 prompt.push_str(
                     "- Различай спикеров по характеристикам голоса (тембр, высота, темп, манера речи).\n",
                 );
@@ -356,7 +366,7 @@ impl TranscriptionEngine {
                     "- Если имена неизвестны — используй \"Спикер 1\", \"Спикер 2\" и т.д.\n",
                 );
                 prompt.push_str(
-                    "- Каждая смена спикера — новая строка в формате: \"Имя спикера: текст\"\n",
+                    "- НИКОГДА не пропускай метку спикера. Каждая реплика ОБЯЗАНА иметь префикс \"Имя: \".\n",
                 );
                 prompt.push_str(
                     "- Сохраняй одинаковые метки спикеров на протяжении всего сегмента.\n",
@@ -381,7 +391,9 @@ impl TranscriptionEngine {
                     "- Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n",
                 );
             } else {
-                prompt.push_str("\n\nSPEAKER IDENTIFICATION:\n");
+                prompt.push_str("\n\nMANDATORY OUTPUT FORMAT — every line MUST start with speaker name:\n");
+                prompt.push_str("[timestamp] Speaker name: text\n\n");
+                prompt.push_str("SPEAKER IDENTIFICATION:\n");
                 prompt.push_str(
                     "- Distinguish speakers by voice characteristics (timbre, pitch, tempo, speech manner).\n",
                 );
@@ -389,7 +401,7 @@ impl TranscriptionEngine {
                     .push_str("- If speakers address each other by name, use their real names.\n");
                 prompt.push_str("- If names are unknown, use \"Speaker 1\", \"Speaker 2\", etc.\n");
                 prompt.push_str(
-                    "- Each speaker change starts a new line in the format: \"Speaker name: text\"\n",
+                    "- NEVER omit speaker labels. Every utterance MUST have a \"Name: \" prefix.\n",
                 );
                 prompt.push_str(
                     "- Keep the same speaker labels consistent throughout the segment.\n",
@@ -475,6 +487,10 @@ impl TranscriptionEngine {
         // Re-normalize with chunk duration context (resolves remaining ambiguous timestamps)
         let mut text = normalize_gemini_timestamps(&response.text, Some(chunk.duration));
 
+        // Detect and remove hallucination loops
+        let (delooped_text, had_loop) = Self::detect_and_remove_loops(&text);
+        text = delooped_text;
+
         // Clean up the text based on output format
         text = self.clean_transcription_text(&text);
 
@@ -488,11 +504,77 @@ impl TranscriptionEngine {
             text,
             start_time: chunk.start_time,
             end_time: chunk.end_time,
-            confidence: response.confidence,
+            confidence: if had_loop { 0.0 } else { response.confidence },
             timestamps: adjusted_timestamps,
             tokens_used: response.tokens_used,
             chunk_index: chunk.index,
         })
+    }
+
+    /// Detect and truncate repetitive/looping text from Gemini hallucinations.
+    /// Returns the cleaned text and whether a loop was detected.
+    fn detect_and_remove_loops(text: &str) -> (String, bool) {
+        let lines: Vec<&str> = text.lines().collect();
+        if lines.len() < 6 {
+            return (text.to_string(), false);
+        }
+
+        // Strategy: find repeated phrases. Check if any short substring repeats
+        // excessively within the text (e.g., same phrase 10+ times in a row).
+        // We check non-timestamp content to avoid false positives.
+        let mut phrase_counts: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
+        for line in &lines {
+            let content = line.trim();
+            if content.is_empty() {
+                continue;
+            }
+            // Strip timestamp prefix if present
+            let text_part = if content.starts_with('[') {
+                content.find(']').map(|i| content[i + 1..].trim()).unwrap_or(content)
+            } else {
+                content
+            };
+            // Strip speaker prefix if present
+            let text_part = text_part
+                .find(": ")
+                .map(|i| text_part[i + 2..].trim())
+                .unwrap_or(text_part);
+            if !text_part.is_empty() {
+                *phrase_counts.entry(text_part).or_insert(0) += 1;
+            }
+        }
+
+        // If any single phrase appears in more than 60% of lines, it's a loop
+        let threshold = (lines.len() as f64 * 0.6).ceil() as usize;
+        let is_loop = phrase_counts.values().any(|&count| count >= threshold.max(10));
+
+        if is_loop {
+            log::warn!(
+                "Loop detected in transcription ({} lines). Truncating repeated content.",
+                lines.len()
+            );
+            // Keep only unique consecutive lines (deduplicate runs)
+            let mut result_lines: Vec<&str> = Vec::new();
+            let mut seen_count = 0usize;
+            let mut last_content = "";
+            for line in &lines {
+                let content = line.trim();
+                if content == last_content {
+                    seen_count += 1;
+                    if seen_count <= 2 {
+                        result_lines.push(line);
+                    }
+                } else {
+                    last_content = content;
+                    seen_count = 1;
+                    result_lines.push(line);
+                }
+            }
+            (result_lines.join("\n"), true)
+        } else {
+            (text.to_string(), false)
+        }
     }
 
     fn clean_transcription_text(&self, text: &str) -> String {
@@ -799,6 +881,7 @@ mod tests {
         assert!(prompt.contains("Speaker 1"));
         assert!(prompt.contains("timbre"));
         assert!(prompt.contains("Speaker name: text"));
+        assert!(prompt.contains("MANDATORY OUTPUT FORMAT"));
     }
 
     #[test]
@@ -810,7 +893,8 @@ mod tests {
         assert!(prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
         assert!(prompt.contains("Спикер 1"));
         assert!(prompt.contains("тембр"));
-        assert!(prompt.contains("Имя спикера: текст"));
+        assert!(prompt.contains("ОБЯЗАТЕЛЬНЫЙ ФОРМАТ ВЫВОДА"));
+        assert!(prompt.contains("НИКОГДА не пропускай метку спикера"));
     }
 
     #[test]
