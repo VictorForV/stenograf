@@ -395,7 +395,7 @@ document.getElementById('finalUsageSummary')!.style.display = 'none';
 
 ---
 
-### Task 6: Final verification and build
+### Task 6: Final verification and build [x]
 
 **Skip if done:** `cd src-tauri && cargo build 2>&1 | grep -c "error"` returns `0` AND all the checks below pass.
 
