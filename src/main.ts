@@ -468,6 +468,7 @@ class App {
       if (customModelInput.value.trim()) {
         this.persist.updateSetting('model', customModelInput.value.trim(), 500);
       }
+      this.updateAccordionSummaries();
     });
 
     // Output path button
@@ -890,9 +891,9 @@ class App {
     }
 
     // Mark final stage statuses based on actual result
+    // Only override stages that haven't already been marked by backend events
     this.setStageStatus('splitting', 'completed');
     this.setStageStatus('transcription', result.success ? 'completed' : 'error');
-    this.setStageStatus('merging', result.success ? 'completed' : 'error');
 
     this.updateLaunchButton();
   }

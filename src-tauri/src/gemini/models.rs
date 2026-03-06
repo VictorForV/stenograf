@@ -106,7 +106,7 @@ impl GeminiModel {
 
     pub fn max_output_tokens(&self) -> u32 {
         match self {
-            Self::Custom(_) => 8_192,
+            Self::Custom(_) => 65_536,
             _ => 65_536,
         }
     }
@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(GeminiModel::Flash25.max_output_tokens(), 65_536);
         assert_eq!(GeminiModel::Pro25.max_output_tokens(), 65_536);
         assert_eq!(GeminiModel::Flash31Lite.max_output_tokens(), 65_536);
-        assert_eq!(GeminiModel::Custom("x".into()).max_output_tokens(), 8_192);
+        assert_eq!(GeminiModel::Custom("x".into()).max_output_tokens(), 65_536);
     }
 
     #[test]
