@@ -7,8 +7,8 @@
     "withGlobalTauri": false
   },
   "package": {
-    "productName": "Стенограф",
-    "version": "0.3.0"
+    "productName": "Stenograf",
+    "version": "0.1.0"
   },
   "tauri": {
     "allowlist": {
