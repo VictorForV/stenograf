@@ -714,7 +714,7 @@ impl TranscriptionPipeline {
             }
             Some(lang) if lang.eq_ignore_ascii_case("auto") => Language::Auto,
             Some(lang) => Language::Custom(lang.to_string()),
-            None => Language::Auto,
+            None => Language::Russian,
         }
     }
 

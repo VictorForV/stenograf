@@ -29,7 +29,7 @@ pub struct TranscriptionOptions {
 impl Default for TranscriptionOptions {
     fn default() -> Self {
         Self {
-            language: Language::Auto,
+            language: Language::Russian,
             include_timestamps: true,
             speaker_diarization: false,
             punctuation_mode: PunctuationMode::Auto,
@@ -370,78 +370,107 @@ impl TranscriptionEngine {
             let is_russian = matches!(self.options.language, Language::Russian);
 
             if is_russian {
-                prompt.push_str("\n\nОБЯЗАТЕЛЬНЫЙ ФОРМАТ ВЫВОДА — каждая строка ДОЛЖНА начинаться с имени спикера:\n");
-                prompt.push_str("[таймкод] Имя спикера: текст\n\n");
-                prompt.push_str("ИДЕНТИФИКАЦИЯ СПИКЕРОВ:\n");
+                prompt.push_str("\n\n# Задача\n\n");
+                prompt.push_str("Точно транскрибировать аудиозапись судебного заседания по репликам участников заседания.\n\n");
+                prompt.push_str("# Идентификация участников\n\n");
                 prompt.push_str(
-                    "- Различай спикеров по характеристикам голоса (тембр, высота, темп, манера речи).\n",
+                    "— Раздели реплики по участникам. Используй обозначения по процессуальному статусу: \
+                     Судья, Истец, Ответчик, Представитель истца, Представитель ответчика, Прокурор, Свидетель, Эксперт, Секретарь.\n",
                 );
                 prompt.push_str(
-                    "- Если спикеры обращаются друг к другу по имени — используй реальные имена.\n",
+                    "— В случае наличия нескольких лиц с одинаковым статусом добавляй фамилию.\n",
                 );
                 prompt.push_str(
-                    "- Если имена неизвестны — используй \"Спикер 1\", \"Спикер 2\" и т.д.\n",
+                    "— Обозначения говорящих должны указываться точно, без путаницы.\n",
                 );
                 prompt.push_str(
-                    "- НИКОГДА не пропускай метку спикера. Каждая реплика ОБЯЗАНА иметь префикс \"Имя: \".\n",
+                    "— Если роль говорящего невозможно определить — используй обозначения «Участник 1», «Участник 2» и т.д.\n",
                 );
                 prompt.push_str(
-                    "- Сохраняй одинаковые метки спикеров на протяжении всего сегмента.\n",
+                    "— Сохраняй одинаковые обозначения участников на протяжении всего сегмента.\n",
+                );
+                prompt.push_str(
+                    "— НИКОГДА не пропускай метку говорящего. Каждая реплика ОБЯЗАНА иметь префикс с обозначением участника.\n",
                 );
 
                 if context.is_some() {
                     prompt.push_str(
-                        "- В предыдущем сегменте уже были определены спикеры — \
-                         сохраняй те же метки и имена для тех же голосов.\n",
+                        "— [если есть контекст] В предыдущем сегменте уже были определены участники — \
+                         сохраняй те же обозначения для тех же голосов.\n",
                     );
                 }
 
-                prompt.push_str("\nОЧИСТКА РЕЧИ:\n");
+                prompt.push_str("\n# Очистка речи\n\n");
+                prompt.push_str("— Транскрипция должна быть дословной, за исключением следующего:\n");
+                prompt.push_str("  — Удаляй паузы хезитации: «э-э», «м-м», «а-а», «хм» и подобные.\n");
                 prompt.push_str(
-                    "- Удаляй слова-паразиты: эм, ээ, ну, вот, как бы, типа, значит, то есть, короче.\n",
+                    "  — Удаляй слова-паразиты: эм, ну, вот, как бы, типа, значит, то есть, короче.\n",
                 );
                 prompt.push_str(
-                    "- Удаляй фальстарты и самоисправления (оставляй только исправленную версию).\n",
+                    "  — Удаляй фальстарты и самоисправления — оставляй только исправленную версию.\n",
                 );
-                prompt.push_str("- Удаляй заикания и повторы слов.\n");
+                prompt.push_str("  — Удаляй заикания и повторы слов.\n");
                 prompt.push_str(
-                    "- Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n",
+                    "— Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n\n",
                 );
+                prompt.push_str("# Формат вывода\n\n");
+                prompt.push_str("[HH:MM:SS.mmm] Роль: текст реплики\n\n");
+                prompt.push_str("Пример:\n");
+                prompt.push_str("[00:00:03.000] Судья: Слушается гражданское дело по иску Иванова к Петрову.\n");
+                prompt.push_str("[00:00:08.500] Представитель истца: Прошу удовлетворить исковые требования в полном объёме.\n");
+                prompt.push_str("[00:00:12.200] Ответчик Петров: Возражаю.\n");
+                prompt.push_str("[00:00:14.800] Ответчик Степанова: Поддерживаю возражение.\n");
             } else {
-                prompt.push_str("\n\nMANDATORY OUTPUT FORMAT — every line MUST start with speaker name:\n");
-                prompt.push_str("[timestamp] Speaker name: text\n\n");
-                prompt.push_str("SPEAKER IDENTIFICATION:\n");
+                prompt.push_str("\n\n# Task\n\n");
+                prompt.push_str("Accurately transcribe the audio recording of a court hearing by utterances of the participants.\n\n");
+                prompt.push_str("# Participant Identification\n\n");
                 prompt.push_str(
-                    "- Distinguish speakers by voice characteristics (timbre, pitch, tempo, speech manner).\n",
-                );
-                prompt
-                    .push_str("- If speakers address each other by name, use their real names.\n");
-                prompt.push_str("- If names are unknown, use \"Speaker 1\", \"Speaker 2\", etc.\n");
-                prompt.push_str(
-                    "- NEVER omit speaker labels. Every utterance MUST have a \"Name: \" prefix.\n",
+                    "— Split utterances by participants. Use procedural status designations: \
+                     Judge, Plaintiff, Defendant, Plaintiff's Counsel, Defendant's Counsel, Prosecutor, Witness, Expert, Clerk.\n",
                 );
                 prompt.push_str(
-                    "- Keep the same speaker labels consistent throughout the segment.\n",
+                    "— If there are multiple persons with the same status, add the surname.\n",
+                );
+                prompt.push_str(
+                    "— Speaker designations must be accurate, without confusion.\n",
+                );
+                prompt.push_str(
+                    "— If a speaker's role cannot be determined, use designations \"Participant 1\", \"Participant 2\", etc.\n",
+                );
+                prompt.push_str(
+                    "— Keep the same participant designations consistent throughout the segment.\n",
+                );
+                prompt.push_str(
+                    "— NEVER omit a speaker label. Every utterance MUST have a participant designation prefix.\n",
                 );
 
                 if context.is_some() {
                     prompt.push_str(
-                        "- Speakers were already identified in the previous segment — \
-                         keep the same labels and names for the same voices.\n",
+                        "— [if context exists] Participants were already identified in the previous segment — \
+                         keep the same designations for the same voices.\n",
                     );
                 }
 
-                prompt.push_str("\nSPEECH CLEANUP:\n");
+                prompt.push_str("\n# Speech Cleanup\n\n");
+                prompt.push_str("— The transcription must be verbatim, except for the following:\n");
+                prompt.push_str("  — Remove hesitation pauses: \"uh\", \"um\", \"hmm\" and similar.\n");
                 prompt.push_str(
-                    "- Remove filler words: um, uh, hmm, like, you know, so, basically, actually, I mean.\n",
+                    "  — Remove filler words: like, you know, so, basically, actually, I mean, sort of, kind of.\n",
                 );
                 prompt.push_str(
-                    "- Remove false starts and self-corrections (keep only the corrected version).\n",
+                    "  — Remove false starts and self-corrections — keep only the corrected version.\n",
                 );
-                prompt.push_str("- Remove stutters and word repetitions.\n");
+                prompt.push_str("  — Remove stutters and word repetitions.\n");
                 prompt.push_str(
-                    "- Use punctuation to indicate natural pauses instead of filler words.\n",
+                    "— Use punctuation to indicate natural pauses instead of filler words.\n\n",
                 );
+                prompt.push_str("# Output Format\n\n");
+                prompt.push_str("[HH:MM:SS.mmm] Role: utterance text\n\n");
+                prompt.push_str("Example:\n");
+                prompt.push_str("[00:00:03.000] Judge: The court is hearing the civil case of Ivanov v. Petrov.\n");
+                prompt.push_str("[00:00:08.500] Plaintiff's Counsel: I request that the claims be granted in full.\n");
+                prompt.push_str("[00:00:12.200] Defendant Petrov: I object.\n");
+                prompt.push_str("[00:00:14.800] Defendant Stepanova: I support the objection.\n");
             }
         }
 
@@ -662,13 +691,9 @@ impl TranscriptionEngine {
         }
 
         let instruction = if matches!(self.options.language, Language::Russian) {
-            "Ты — профессиональный транскрибатор аудио с многолетним опытом. \
-             Твоя задача — создавать точные, чистые транскрипции с правильной идентификацией спикеров. \
-             Ты внимателен к деталям и создаёшь последовательную, легко читаемую расшифровку."
+            "Ты — профессиональный судебный секретарь-стенографист."
         } else {
-            "You are a professional audio transcriber with years of experience. \
-             Your task is to produce accurate, clean transcriptions with correct speaker identification. \
-             You are detail-oriented and produce consistent, easy-to-read transcripts."
+            "You are a professional court clerk and stenographer."
         };
 
         Some(instruction.to_string())
@@ -761,7 +786,7 @@ mod tests {
     #[test]
     fn test_transcription_options_default() {
         let opts = TranscriptionOptions::default();
-        assert!(matches!(opts.language, Language::Auto));
+        assert!(matches!(opts.language, Language::Russian));
         assert!(opts.include_timestamps);
         assert!(!opts.speaker_diarization);
         assert_eq!(opts.temperature, 0.0);
@@ -872,8 +897,8 @@ mod tests {
         let instruction = engine.build_system_instruction();
         assert!(instruction.is_some());
         let text = instruction.unwrap();
-        assert!(text.contains("professional audio transcriber"));
-        assert!(text.contains("speaker identification"));
+        assert!(text.contains("court clerk"));
+        assert!(text.contains("stenographer"));
     }
 
     #[test]
@@ -882,8 +907,8 @@ mod tests {
         let instruction = engine.build_system_instruction();
         assert!(instruction.is_some());
         let text = instruction.unwrap();
-        assert!(text.contains("транскрибатор"));
-        assert!(text.contains("спикер"));
+        assert!(text.contains("стенографист"));
+        assert!(text.contains("судебный"));
     }
 
     #[test]
@@ -900,11 +925,11 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(prompt.contains("SPEAKER IDENTIFICATION"));
-        assert!(prompt.contains("Speaker 1"));
-        assert!(prompt.contains("timbre"));
-        assert!(prompt.contains("Speaker name: text"));
-        assert!(prompt.contains("MANDATORY OUTPUT FORMAT"));
+        assert!(prompt.contains("Participant Identification"));
+        assert!(prompt.contains("Participant 1"));
+        assert!(prompt.contains("Judge"));
+        assert!(prompt.contains("utterance text"));
+        assert!(prompt.contains("court hearing"));
     }
 
     #[test]
@@ -913,11 +938,11 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
-        assert!(prompt.contains("Спикер 1"));
-        assert!(prompt.contains("тембр"));
-        assert!(prompt.contains("ОБЯЗАТЕЛЬНЫЙ ФОРМАТ ВЫВОДА"));
-        assert!(prompt.contains("НИКОГДА не пропускай метку спикера"));
+        assert!(prompt.contains("Идентификация участников"));
+        assert!(prompt.contains("Участник 1"));
+        assert!(prompt.contains("Судья"));
+        assert!(prompt.contains("судебного заседания"));
+        assert!(prompt.contains("НИКОГДА не пропускай метку говорящего"));
     }
 
     #[test]
@@ -926,7 +951,7 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(prompt.contains("SPEECH CLEANUP"));
+        assert!(prompt.contains("Speech Cleanup"));
         assert!(prompt.contains("filler words"));
         assert!(prompt.contains("false starts"));
         assert!(prompt.contains("stutters"));
@@ -938,7 +963,7 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(prompt.contains("ОЧИСТКА РЕЧИ"));
+        assert!(prompt.contains("Очистка речи"));
         assert!(prompt.contains("слова-паразиты"));
         assert!(prompt.contains("эм"));
         assert!(prompt.contains("фальстарты"));
@@ -951,10 +976,10 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(!prompt.contains("SPEAKER IDENTIFICATION"));
-        assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
-        assert!(!prompt.contains("SPEECH CLEANUP"));
-        assert!(!prompt.contains("ОЧИСТКА РЕЧИ"));
+        assert!(!prompt.contains("Participant Identification"));
+        assert!(!prompt.contains("Идентификация участников"));
+        assert!(!prompt.contains("Speech Cleanup"));
+        assert!(!prompt.contains("Очистка речи"));
     }
 
     #[test]
@@ -965,7 +990,7 @@ mod tests {
         let prompt = engine.build_prompt(&chunk, Some(&context));
 
         assert!(prompt.contains("previous segment"));
-        assert!(prompt.contains("same labels"));
+        assert!(prompt.contains("same designations"));
     }
 
     #[test]
@@ -976,7 +1001,7 @@ mod tests {
         let prompt = engine.build_prompt(&chunk, Some(&context));
 
         assert!(prompt.contains("предыдущем сегменте"));
-        assert!(prompt.contains("те же метки"));
+        assert!(prompt.contains("те же обозначения"));
     }
 
     #[test]
@@ -998,8 +1023,8 @@ mod tests {
 
         assert!(!prompt.contains("previous segment"));
         assert!(!prompt.contains("предыдущем сегменте"));
-        assert!(!prompt.contains("SPEAKER IDENTIFICATION"));
-        assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
+        assert!(!prompt.contains("Participant Identification"));
+        assert!(!prompt.contains("Идентификация участников"));
         // Context itself should still be included for general continuity
         assert!(prompt.contains("Some previous text"));
     }
@@ -1010,7 +1035,7 @@ mod tests {
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(prompt.contains("SPEAKER IDENTIFICATION"));
-        assert!(!prompt.contains("ИДЕНТИФИКАЦИЯ СПИКЕРОВ"));
+        assert!(prompt.contains("Participant Identification"));
+        assert!(!prompt.contains("Идентификация участников"));
     }
 }

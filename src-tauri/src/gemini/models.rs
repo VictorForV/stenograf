@@ -311,7 +311,7 @@ impl Language {
 
 impl Default for Language {
     fn default() -> Self {
-        Self::Auto
+        Self::Russian
     }
 }
 
@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn test_default_language() {
-        assert!(matches!(Language::default(), Language::Auto));
+        assert!(matches!(Language::default(), Language::Russian));
     }
 
     #[test]

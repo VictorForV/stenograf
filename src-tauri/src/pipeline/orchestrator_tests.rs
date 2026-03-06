@@ -71,7 +71,7 @@ fn test_resolve_language() {
     ));
     assert!(matches!(
         TranscriptionPipeline::resolve_language(None),
-        Language::Auto
+        Language::Russian
     ));
 }
 

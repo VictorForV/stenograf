@@ -40,7 +40,7 @@ export const DEFAULT_SETTINGS: PipelineSettings = {
   useSilenceDetection: true,
 
   model: 'gemini-2.5-flash',
-  language: 'auto',
+  language: 'ru',
   includeTimestamps: true,
   speakerDiarization: false,
   temperature: 0.0,
