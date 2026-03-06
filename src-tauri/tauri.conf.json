@@ -7,7 +7,7 @@
     "withGlobalTauri": false
   },
   "package": {
-    "productName": "Transcription Assistant",
+    "productName": "Стенограф",
     "version": "0.3.0"
   },
   "tauri": {
@@ -47,8 +47,8 @@
         "icons/icon.icns",
         "icons/icon.ico"
       ],
-      "identifier": "com.transcription-assistant.app",
-      "longDescription": "Desktop application for audio/video transcription workflow assistance. Split media files and merge transcribed text with timestamp synchronization.",
+      "identifier": "com.stenograf.app",
+      "longDescription": "Десктопное приложение для расшифровки длинных аудио- и видеозаписей с помощью ИИ. Разделение медиафайлов на сегменты, автоматическая расшифровка через Gemini и объединение результатов с синхронизацией таймкодов.",
       "macOS": {
         "entitlements": null,
         "exceptionDomain": "",
@@ -57,7 +57,7 @@
         "signingIdentity": null
       },
       "resources": [],
-      "shortDescription": "Audio/video transcription workflow assistant",
+      "shortDescription": "Расшифровка длинных аудио- и видеозаписей с помощью ИИ",
       "targets": "all",
       "windows": {
         "certificateThumbprint": null,
@@ -81,7 +81,7 @@
       {
         "fullscreen": false,
         "resizable": true,
-        "title": "Transcription Assistant",
+        "title": "Стенограф",
         "width": 1200,
         "height": 800,
         "minWidth": 800,

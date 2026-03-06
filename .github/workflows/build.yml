@@ -56,8 +56,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'Transcription Assistant v__VERSION__'
-          releaseBody: 'Desktop приложение для помощи в транскрибировании аудио/видео файлов.'
+          releaseName: 'Стенограф v__VERSION__'
+          releaseBody: 'Расшифровка длинных аудио- и видеозаписей с помощью ИИ'
           releaseDraft: false
           prerelease: false
           includeDebug: false

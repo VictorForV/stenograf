@@ -7,13 +7,33 @@ pub struct SecureStorage {
 
 impl SecureStorage {
     pub fn new() -> Self {
-        Self {
-            service_name: "transcription-assistant".to_string(),
-        }
+        let storage = Self {
+            service_name: "stenograf".to_string(),
+        };
+        storage.migrate_from_old_service();
+        storage
     }
 
     pub fn with_service_name(service_name: String) -> Self {
         Self { service_name }
+    }
+
+    /// One-time migration of API key from old service name to new one.
+    fn migrate_from_old_service(&self) {
+        let old_entry = match Entry::new("transcription-assistant", "gemini_api_key") {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        let key = match old_entry.get_password() {
+            Ok(k) => k,
+            Err(_) => return,
+        };
+        if let Ok(new_entry) = Entry::new(&self.service_name, "gemini_api_key") {
+            if new_entry.get_password().is_err() {
+                let _ = new_entry.set_password(&key);
+            }
+        }
+        let _ = old_entry.delete_password();
     }
 
     pub async fn store_api_key(&self, key: &str) -> Result<()> {

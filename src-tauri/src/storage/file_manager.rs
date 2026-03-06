@@ -24,7 +24,7 @@ impl StorageManager {
     pub fn new() -> Self {
         let base_directory = dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("transcription-assistant");
+            .join("stenograf");
 
         Self { base_directory }
     }

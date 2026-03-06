@@ -422,30 +422,47 @@ fn get_app_data_dir() -> Result<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return Ok(PathBuf::from(appdata).join("TranscriptionAssistant"));
+            let base = PathBuf::from(appdata);
+            let new_dir = base.join("Stenograf");
+            let old_dir = base.join("TranscriptionAssistant");
+            migrate_app_data_dir(&old_dir, &new_dir);
+            return Ok(new_dir);
         }
     }
 
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME") {
-            return Ok(PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("TranscriptionAssistant"));
+            let base = PathBuf::from(home).join("Library").join("Application Support");
+            let new_dir = base.join("Stenograf");
+            let old_dir = base.join("TranscriptionAssistant");
+            migrate_app_data_dir(&old_dir, &new_dir);
+            return Ok(new_dir);
         }
     }
 
     #[cfg(target_os = "linux")]
     {
         if let Some(home) = std::env::var_os("HOME") {
-            return Ok(PathBuf::from(home)
-                .join(".config")
-                .join("transcription-assistant"));
+            let base = PathBuf::from(home).join(".config");
+            let new_dir = base.join("stenograf");
+            let old_dir = base.join("transcription-assistant");
+            migrate_app_data_dir(&old_dir, &new_dir);
+            return Ok(new_dir);
         }
     }
 
     Err(anyhow!("Could not determine app data directory"))
+}
+
+/// Migrate app data from old directory name to new one (one-time).
+fn migrate_app_data_dir(old_dir: &Path, new_dir: &Path) {
+    if new_dir.exists() || !old_dir.exists() {
+        return;
+    }
+    if let Err(e) = std::fs::rename(old_dir, new_dir) {
+        eprintln!("Failed to migrate app data from {:?} to {:?}: {}", old_dir, new_dir, e);
+    }
 }
 
 fn format_duration(seconds: f64) -> String {

@@ -131,7 +131,7 @@ ffmpeg/
 ffmpeg.exe
 
 # Application data
-TranscriptionAssistant/
+Stenograf/
 
 # Test files
 test-files/

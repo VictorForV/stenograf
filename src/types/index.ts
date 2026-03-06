@@ -1,4 +1,4 @@
-// TypeScript type definitions for Transcription Assistant
+// Type definitions for Stenograf
 
 export interface TauriApi {
   invoke: <T = any>(cmd: string, args?: any) => Promise<T>;

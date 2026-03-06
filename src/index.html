@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Помощник в транскрибировании</title>
+  <title>Стенограф</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,8 +11,8 @@
 
     <!-- Header -->
     <header>
-      <h1>Помощник в транскрибировании</h1>
-      <p class="subtitle">Автоматическая обработка аудио/видео файлов</p>
+      <h1>Стенограф</h1>
+      <p class="subtitle">Расшифровка длинных аудио- и видеозаписей с помощью ИИ</p>
     </header>
 
     <!-- Block 1: File Input -->
@@ -119,7 +119,7 @@
             <svg class="accordion-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="9 18 15 12 9 6"></polyline>
             </svg>
-            <span class="accordion-title">Транскрипция</span>
+            <span class="accordion-title">Расшифровка</span>
             <span class="accordion-summary" id="transcribeSummary">Flash 2.5, авто</span>
           </button>
           <div class="accordion-content">
@@ -156,7 +156,7 @@
                   <input type="checkbox" id="includeTimestamps" checked>
                   <div class="form-checkbox-label">
                     <span class="form-checkbox-title">Включать таймкоды</span>
-                    <span class="form-checkbox-desc">Добавлять временные метки в транскрипцию</span>
+                    <span class="form-checkbox-desc">Добавлять таймкоды в расшифровку</span>
                   </div>
                 </label>
               </div>
@@ -245,7 +245,7 @@
               </svg>
               Запустить конвейер
             </button>
-            <p class="launch-hint">Деление, транскрибирование и объединение в один клик</p>
+            <p class="launch-hint">Деление, расшифровка и объединение в один клик</p>
           </div>
           <div class="launch-apikey">
             <label class="form-label" for="apiKeyInput">API ключ Gemini</label>
@@ -284,7 +284,7 @@
       <div class="exec-card" id="execTranscription">
         <div class="exec-header">
           <span class="exec-status-icon"></span>
-          <span class="exec-title">Транскрибирование</span>
+          <span class="exec-title">Расшифровка</span>
         </div>
         <div class="exec-body">
           <div class="progress-container">
@@ -331,7 +331,7 @@
         <div class="footer-connector" id="connectorSplitTranscribe"></div>
         <div class="footer-stage" id="footerTranscription">
           <div class="footer-dot"></div>
-          <div class="footer-label">Транскрипция</div>
+          <div class="footer-label">Расшифровка</div>
         </div>
         <div class="footer-connector" id="connectorTranscribeMerge"></div>
         <div class="footer-stage" id="footerMerging">

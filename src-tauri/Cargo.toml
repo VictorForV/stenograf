@@ -1,10 +1,10 @@
 [package]
-name = "transcription-assistant"
+name = "stenograf"
 version = "0.3.0"
-description = "Desktop application for audio/video transcription workflow assistance"
-authors = ["Transcription Assistant Team"]
+description = "Расшифровка длинных аудио- и видеозаписей с помощью ИИ"
+authors = ["Stenograf"]
 license = "MIT"
-repository = "https://github.com/transcription-assistant/transcription-assistant"
+repository = "https://github.com/strigov/stenograf"
 edition = "2021"
 
 [build-dependencies]

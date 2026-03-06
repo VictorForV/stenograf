@@ -55,7 +55,7 @@ interface AppState {
 // Bootstrap
 // ---------------------------------------------------------------------------
 
-console.log('Loading Transcription Assistant...');
+console.log('Loading Stenograf...');
 document.addEventListener('DOMContentLoaded', () => {
   bootstrap();
 });
