@@ -4,7 +4,7 @@ use crate::audio::{AudioProcessor, ProcessingOptions};
 use crate::gemini::models::{Language, OutputFormat, PunctuationMode};
 use crate::gemini::transcription::AudioChunk as GeminiAudioChunk;
 use crate::gemini::{
-    ChunkTranscription, GeminiClient, GeminiModel, TranscriptionEngine, TranscriptionOptions,
+    ChunkTranscription, DiarizationMode, GeminiClient, GeminiModel, TranscriptionEngine, TranscriptionOptions,
 };
 use crate::merger::{FileFormat, MergeOptions, TranscriptionMerger};
 use crate::storage::{ResultCache, StorageManager, WorkspaceInfo};
@@ -30,6 +30,7 @@ pub struct PipelineConfig {
     pub language: Option<String>,
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
+    pub diarization_mode: Option<String>,
     pub temperature: f32,
     pub context_window: usize,
     pub use_cache: bool,
@@ -61,6 +62,7 @@ impl Default for PipelineConfig {
             language: None,
             include_timestamps: true,
             speaker_diarization: false,
+            diarization_mode: Some("universal".to_string()),
             temperature: 0.0,
             context_window: 500,
             use_cache: true,
@@ -723,6 +725,9 @@ impl TranscriptionPipeline {
             language: Self::resolve_language(config.language.as_deref()),
             include_timestamps: config.include_timestamps,
             speaker_diarization: config.speaker_diarization,
+            diarization_mode: DiarizationMode::from_str(
+                config.diarization_mode.as_deref().unwrap_or("universal"),
+            ),
             punctuation_mode: PunctuationMode::Auto,
             output_format: OutputFormat::PlainText,
             temperature: config.temperature,
@@ -764,6 +769,11 @@ impl TranscriptionPipeline {
         hasher.update([config.use_silence_detection as u8]);
         hasher.update([config.include_timestamps as u8]);
         hasher.update([config.speaker_diarization as u8]);
+        if config.speaker_diarization {
+            if let Some(mode) = &config.diarization_mode {
+                hasher.update(mode.as_bytes());
+            }
+        }
         hasher.update(config.temperature.to_le_bytes());
         hasher.update(config.context_window.to_le_bytes());
 

@@ -725,6 +725,8 @@ pub struct TranscribeSegmentsRequest {
     pub language: String,
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
+    pub temperature: f32,
+    pub diarization_mode: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -777,6 +779,8 @@ pub struct FullPipelineRequest {
     pub language: String,
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
+    pub temperature: f32,
+    pub diarization_mode: String,
     pub output_format: String,
     pub timecode_format: String,
     pub include_extended_info: bool,
@@ -801,7 +805,7 @@ pub async fn transcribe_segments(
 ) -> Result<TranscribeSegmentsResponse, String> {
     use crate::gemini::{GeminiClient, GeminiModel};
     use crate::gemini::models::{Language, PunctuationMode, OutputFormat};
-    use crate::gemini::transcription::{TranscriptionEngine, TranscriptionOptions};
+    use crate::gemini::transcription::{DiarizationMode, TranscriptionEngine, TranscriptionOptions};
 
     println!("Starting transcription for {} segments", request.segments.len());
 
@@ -833,9 +837,10 @@ pub async fn transcribe_segments(
         language,
         include_timestamps: request.include_timestamps,
         speaker_diarization: request.speaker_diarization,
+        diarization_mode: DiarizationMode::from_str(&request.diarization_mode),
         punctuation_mode: PunctuationMode::Auto,
         output_format: OutputFormat::PlainText,
-        temperature: 0.0,
+        temperature: request.temperature.clamp(0.0, 2.0),
         context_window: 500,
     };
 
@@ -1131,6 +1136,7 @@ pub struct PipelineSettingsData {
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
     pub temperature: f32,
+    pub diarization_mode: String,
     pub context_window: usize,
     pub output_format: String,
     pub timecode_format: String,
@@ -1162,6 +1168,7 @@ impl Default for PipelineSettingsData {
             include_timestamps: true,
             speaker_diarization: false,
             temperature: 0.0,
+            diarization_mode: "universal".to_string(),
             context_window: 500,
             output_format: "txt".to_string(),
             timecode_format: "mm_ss".to_string(),
@@ -1199,6 +1206,7 @@ pub fn settings_to_pipeline_config(settings: PipelineSettingsData, api_key: Opti
         language: Some(settings.language),
         include_timestamps: settings.include_timestamps,
         speaker_diarization: settings.speaker_diarization,
+        diarization_mode: Some(settings.diarization_mode),
         temperature: settings.temperature,
         context_window: settings.context_window,
         use_cache: settings.use_cache,
@@ -1377,6 +1385,8 @@ pub async fn run_full_transcription_pipeline(
         language: request.language,
         include_timestamps: request.include_timestamps,
         speaker_diarization: request.speaker_diarization,
+        temperature: request.temperature,
+        diarization_mode: request.diarization_mode,
     };
 
     let _ = window.emit("pipeline-stage", PipelineStageEvent {

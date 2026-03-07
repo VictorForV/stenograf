@@ -384,6 +384,16 @@ class App {
     const transcribeSummary = document.getElementById('transcribeSummary')!;
     const parts = [modelLabel, langLabel];
     if (timestamps) parts.push('таймкоды');
+    const diarizationOn = (document.getElementById('speakerDiarization') as HTMLInputElement).checked;
+    if (diarizationOn) {
+      const modeSelect = document.getElementById('diarizationModeSelect') as HTMLSelectElement;
+      const modeLabel = modeSelect.options[modeSelect.selectedIndex]?.text || '';
+      parts.push(modeLabel.toLowerCase());
+    }
+    const tempVal = parseFloat(
+      (document.getElementById('temperatureInput') as HTMLInputElement).value.replace(',', '.')
+    ) || 0;
+    if (tempVal !== 0) parts.push(`t=${tempVal.toFixed(1)}`);
     transcribeSummary.textContent = parts.join(', ');
 
     // Export summary
@@ -409,6 +419,12 @@ class App {
   }
 
   // ---- Settings ---------------------------------------------------------
+
+  private updateDiarizationModeVisibility(): void {
+    const diarizationOn = (document.getElementById('speakerDiarization') as HTMLInputElement).checked;
+    const modeGroup = document.getElementById('diarizationModeGroup')!;
+    modeGroup.style.display = diarizationOn ? '' : 'none';
+  }
 
   private bindSettingsWatchers(): void {
     const ids = [
@@ -471,6 +487,40 @@ class App {
       this.updateAccordionSummaries();
     });
 
+    // Temperature slider <-> input sync
+    const tempRange = document.getElementById('temperatureRange') as HTMLInputElement;
+    const tempInput = document.getElementById('temperatureInput') as HTMLInputElement;
+
+    tempRange.addEventListener('input', () => {
+      tempInput.value = parseFloat(tempRange.value).toFixed(1);
+      this.saveCurrentSettings();
+      this.updateAccordionSummaries();
+    });
+
+    tempInput.addEventListener('input', () => {
+      tempInput.value = tempInput.value.replace(',', '.');
+    });
+
+    tempInput.addEventListener('blur', () => {
+      let val = parseFloat(tempInput.value.replace(',', '.'));
+      if (isNaN(val)) val = 0.0;
+      val = Math.round(Math.max(0, Math.min(2, val)) * 10) / 10;
+      tempInput.value = val.toFixed(1);
+      tempRange.value = val.toString();
+      this.saveCurrentSettings();
+      this.updateAccordionSummaries();
+    });
+
+    // Diarization mode visibility
+    document.getElementById('speakerDiarization')!.addEventListener('change', () => {
+      this.updateDiarizationModeVisibility();
+    });
+
+    document.getElementById('diarizationModeSelect')!.addEventListener('change', () => {
+      this.saveCurrentSettings();
+      this.updateAccordionSummaries();
+    });
+
     // Output path button
     const selectOutputPathBtn = document.getElementById('selectOutputPathBtn') as HTMLButtonElement;
     selectOutputPathBtn.addEventListener('click', () => this.selectOutputPath());
@@ -511,6 +561,13 @@ class App {
       s.includeTimestamps;
     (document.getElementById('speakerDiarization') as HTMLInputElement).checked =
       s.speakerDiarization;
+    const tempRange = document.getElementById('temperatureRange') as HTMLInputElement;
+    const tempInput = document.getElementById('temperatureInput') as HTMLInputElement;
+    tempRange.value = s.temperature.toString();
+    tempInput.value = s.temperature.toFixed(1);
+    (document.getElementById('diarizationModeSelect') as HTMLSelectElement).value =
+      s.diarizationMode || 'universal';
+    this.updateDiarizationModeVisibility();
     (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value =
       s.outputFormat;
     (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement).value =
@@ -551,6 +608,13 @@ class App {
           .checked,
         speakerDiarization: (document.getElementById('speakerDiarization') as HTMLInputElement)
           .checked,
+        temperature: (() => {
+          const val = parseFloat(
+            (document.getElementById('temperatureInput') as HTMLInputElement).value.replace(',', '.')
+          );
+          return isNaN(val) ? 0.0 : Math.round(Math.max(0, Math.min(2, val)) * 10) / 10;
+        })(),
+        diarizationMode: (document.getElementById('diarizationModeSelect') as HTMLSelectElement).value as 'universal' | 'court',
         outputFormat: (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value,
         timecodeFormat: (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement).value,
         includeExtendedInfo: (document.getElementById('includeExtendedInfo') as HTMLInputElement)
@@ -680,6 +744,12 @@ class App {
       .checked;
     const speakerDiarization = (document.getElementById('speakerDiarization') as HTMLInputElement)
       .checked;
+    const temperature = Math.round(
+      Math.max(0, Math.min(2, parseFloat(
+        (document.getElementById('temperatureInput') as HTMLInputElement).value.replace(',', '.')
+      ) || 0.0)) * 10
+    ) / 10;
+    const diarizationMode = (document.getElementById('diarizationModeSelect') as HTMLSelectElement).value;
     const outputFormat = (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value;
     const timecodeFormat = (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement)
       .value;
@@ -755,6 +825,8 @@ class App {
             language,
             include_timestamps: includeTimestamps,
             speaker_diarization: speakerDiarization,
+            temperature,
+            diarization_mode: diarizationMode,
             output_format: outputFormat,
             timecode_format: timecodeFormat,
             include_extended_info: includeExtendedInfo,
