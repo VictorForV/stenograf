@@ -744,9 +744,11 @@ class App {
       .checked;
     const speakerDiarization = (document.getElementById('speakerDiarization') as HTMLInputElement)
       .checked;
-    const temperature = parseFloat(
-      (document.getElementById('temperatureInput') as HTMLInputElement).value.replace(',', '.')
-    ) || 0.0;
+    const temperature = Math.round(
+      Math.max(0, Math.min(2, parseFloat(
+        (document.getElementById('temperatureInput') as HTMLInputElement).value.replace(',', '.')
+      ) || 0.0)) * 10
+    ) / 10;
     const diarizationMode = (document.getElementById('diarizationModeSelect') as HTMLSelectElement).value;
     const outputFormat = (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value;
     const timecodeFormat = (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement)

@@ -840,7 +840,7 @@ pub async fn transcribe_segments(
         diarization_mode: DiarizationMode::from_str(&request.diarization_mode),
         punctuation_mode: PunctuationMode::Auto,
         output_format: OutputFormat::PlainText,
-        temperature: request.temperature,
+        temperature: request.temperature.clamp(0.0, 2.0),
         context_window: 500,
     };
 
