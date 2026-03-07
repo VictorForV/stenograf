@@ -390,110 +390,121 @@ impl TranscriptionEngine {
 
         // Speaker diarization with comprehensive instructions
         if self.options.speaker_diarization {
-            let is_russian = matches!(self.options.language, Language::Russian);
+            let is_russian = matches!(self.options.language, Language::Russian | Language::Auto);
 
-            if is_russian {
-                prompt.push_str("\n\n# Задача\n\n");
-                prompt.push_str("Точно транскрибировать аудиозапись судебного заседания по репликам участников заседания.\n\n");
-                prompt.push_str("# Идентификация участников\n\n");
-                prompt.push_str(
-                    "— Раздели реплики по участникам. Используй обозначения по процессуальному статусу: \
-                     Судья, Истец, Ответчик, Представитель истца, Представитель ответчика, Прокурор, Свидетель, Эксперт, Секретарь.\n",
-                );
-                prompt.push_str(
-                    "— В случае наличия нескольких лиц с одинаковым статусом добавляй фамилию.\n",
-                );
-                prompt.push_str(
-                    "— Обозначения говорящих должны указываться точно, без путаницы.\n",
-                );
-                prompt.push_str(
-                    "— Если роль говорящего невозможно определить — используй обозначения «Участник 1», «Участник 2» и т.д.\n",
-                );
-                prompt.push_str(
-                    "— Сохраняй одинаковые обозначения участников на протяжении всего сегмента.\n",
-                );
-                prompt.push_str(
-                    "— НИКОГДА не пропускай метку говорящего. Каждая реплика ОБЯЗАНА иметь префикс с обозначением участника.\n",
-                );
+            match self.options.diarization_mode {
+                DiarizationMode::Court => {
+                    if is_russian {
+                        prompt.push_str("\n\n# Задача\n\n");
+                        prompt.push_str("Точно транскрибировать аудиозапись судебного заседания по репликам участников заседания.\n\n");
+                        prompt.push_str("# Идентификация участников\n\n");
+                        prompt.push_str(
+                            "— Раздели реплики по участникам. Используй обозначения по процессуальному статусу: \
+                             Судья, Истец, Ответчик, Представитель истца, Представитель ответчика, Прокурор, Свидетель, Эксперт, Секретарь.\n",
+                        );
+                        prompt.push_str(
+                            "— В случае наличия нескольких лиц с одинаковым статусом добавляй фамилию.\n",
+                        );
+                        prompt.push_str(
+                            "— Обозначения говорящих должны указываться точно, без путаницы.\n",
+                        );
+                        prompt.push_str(
+                            "— Если роль говорящего невозможно определить — используй обозначения «Участник 1», «Участник 2» и т.д.\n",
+                        );
+                        prompt.push_str(
+                            "— Сохраняй одинаковые обозначения участников на протяжении всего сегмента.\n",
+                        );
+                        prompt.push_str(
+                            "— НИКОГДА не пропускай метку говорящего. Каждая реплика ОБЯЗАНА иметь префикс с обозначением участника.\n",
+                        );
 
-                if context.is_some() {
-                    prompt.push_str(
-                        "— [если есть контекст] В предыдущем сегменте уже были определены участники — \
-                         сохраняй те же обозначения для тех же голосов.\n",
-                    );
+                        if context.is_some() {
+                            prompt.push_str(
+                                "— [если есть контекст] В предыдущем сегменте уже были определены участники — \
+                                 сохраняй те же обозначения для тех же голосов.\n",
+                            );
+                        }
+
+                        prompt.push_str("\n# Очистка речи\n\n");
+                        prompt.push_str("— Транскрипция должна быть дословной, за исключением следующего:\n");
+                        prompt.push_str("  — Удаляй паузы хезитации: «э-э», «м-м», «а-а», «хм» и подобные.\n");
+                        prompt.push_str(
+                            "  — Удаляй слова-паразиты: эм, ну, вот, как бы, типа, значит, то есть, короче.\n",
+                        );
+                        prompt.push_str(
+                            "  — Удаляй фальстарты и самоисправления — оставляй только исправленную версию.\n",
+                        );
+                        prompt.push_str("  — Удаляй заикания и повторы слов.\n");
+                        prompt.push_str(
+                            "— Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n\n",
+                        );
+                        prompt.push_str("# Формат вывода\n\n");
+                        prompt.push_str("[HH:MM:SS.mmm] Роль: текст реплики\n\n");
+                        prompt.push_str("Пример:\n");
+                        prompt.push_str("[00:00:03.000] Судья: Слушается гражданское дело по иску Иванова к Петрову.\n");
+                        prompt.push_str("[00:00:08.500] Представитель истца: Прошу удовлетворить исковые требования в полном объёме.\n");
+                        prompt.push_str("[00:00:12.200] Ответчик Петров: Возражаю.\n");
+                        prompt.push_str("[00:00:14.800] Ответчик Степанова: Поддерживаю возражение.\n");
+                    } else {
+                        prompt.push_str("\n\n# Task\n\n");
+                        prompt.push_str("Accurately transcribe the audio recording of a court hearing by utterances of the participants.\n\n");
+                        prompt.push_str("# Participant Identification\n\n");
+                        prompt.push_str(
+                            "— Split utterances by participants. Use procedural status designations: \
+                             Judge, Plaintiff, Defendant, Plaintiff's Counsel, Defendant's Counsel, Prosecutor, Witness, Expert, Clerk.\n",
+                        );
+                        prompt.push_str(
+                            "— If there are multiple persons with the same status, add the surname.\n",
+                        );
+                        prompt.push_str(
+                            "— Speaker designations must be accurate, without confusion.\n",
+                        );
+                        prompt.push_str(
+                            "— If a speaker's role cannot be determined, use designations \"Participant 1\", \"Participant 2\", etc.\n",
+                        );
+                        prompt.push_str(
+                            "— Keep the same participant designations consistent throughout the segment.\n",
+                        );
+                        prompt.push_str(
+                            "— NEVER omit a speaker label. Every utterance MUST have a participant designation prefix.\n",
+                        );
+
+                        if context.is_some() {
+                            prompt.push_str(
+                                "— [if context exists] Participants were already identified in the previous segment — \
+                                 keep the same designations for the same voices.\n",
+                            );
+                        }
+
+                        prompt.push_str("\n# Speech Cleanup\n\n");
+                        prompt.push_str("— The transcription must be verbatim, except for the following:\n");
+                        prompt.push_str("  — Remove hesitation pauses: \"uh\", \"um\", \"hmm\" and similar.\n");
+                        prompt.push_str(
+                            "  — Remove filler words: like, you know, so, basically, actually, I mean, sort of, kind of.\n",
+                        );
+                        prompt.push_str(
+                            "  — Remove false starts and self-corrections — keep only the corrected version.\n",
+                        );
+                        prompt.push_str("  — Remove stutters and word repetitions.\n");
+                        prompt.push_str(
+                            "— Use punctuation to indicate natural pauses instead of filler words.\n\n",
+                        );
+                        prompt.push_str("# Output Format\n\n");
+                        prompt.push_str("[HH:MM:SS.mmm] Role: utterance text\n\n");
+                        prompt.push_str("Example:\n");
+                        prompt.push_str("[00:00:03.000] Judge: The court is hearing the civil case of Ivanov v. Petrov.\n");
+                        prompt.push_str("[00:00:08.500] Plaintiff's Counsel: I request that the claims be granted in full.\n");
+                        prompt.push_str("[00:00:12.200] Defendant Petrov: I object.\n");
+                        prompt.push_str("[00:00:14.800] Defendant Stepanova: I support the objection.\n");
+                    }
                 }
-
-                prompt.push_str("\n# Очистка речи\n\n");
-                prompt.push_str("— Транскрипция должна быть дословной, за исключением следующего:\n");
-                prompt.push_str("  — Удаляй паузы хезитации: «э-э», «м-м», «а-а», «хм» и подобные.\n");
-                prompt.push_str(
-                    "  — Удаляй слова-паразиты: эм, ну, вот, как бы, типа, значит, то есть, короче.\n",
-                );
-                prompt.push_str(
-                    "  — Удаляй фальстарты и самоисправления — оставляй только исправленную версию.\n",
-                );
-                prompt.push_str("  — Удаляй заикания и повторы слов.\n");
-                prompt.push_str(
-                    "— Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n\n",
-                );
-                prompt.push_str("# Формат вывода\n\n");
-                prompt.push_str("[HH:MM:SS.mmm] Роль: текст реплики\n\n");
-                prompt.push_str("Пример:\n");
-                prompt.push_str("[00:00:03.000] Судья: Слушается гражданское дело по иску Иванова к Петрову.\n");
-                prompt.push_str("[00:00:08.500] Представитель истца: Прошу удовлетворить исковые требования в полном объёме.\n");
-                prompt.push_str("[00:00:12.200] Ответчик Петров: Возражаю.\n");
-                prompt.push_str("[00:00:14.800] Ответчик Степанова: Поддерживаю возражение.\n");
-            } else {
-                prompt.push_str("\n\n# Task\n\n");
-                prompt.push_str("Accurately transcribe the audio recording of a court hearing by utterances of the participants.\n\n");
-                prompt.push_str("# Participant Identification\n\n");
-                prompt.push_str(
-                    "— Split utterances by participants. Use procedural status designations: \
-                     Judge, Plaintiff, Defendant, Plaintiff's Counsel, Defendant's Counsel, Prosecutor, Witness, Expert, Clerk.\n",
-                );
-                prompt.push_str(
-                    "— If there are multiple persons with the same status, add the surname.\n",
-                );
-                prompt.push_str(
-                    "— Speaker designations must be accurate, without confusion.\n",
-                );
-                prompt.push_str(
-                    "— If a speaker's role cannot be determined, use designations \"Participant 1\", \"Participant 2\", etc.\n",
-                );
-                prompt.push_str(
-                    "— Keep the same participant designations consistent throughout the segment.\n",
-                );
-                prompt.push_str(
-                    "— NEVER omit a speaker label. Every utterance MUST have a participant designation prefix.\n",
-                );
-
-                if context.is_some() {
-                    prompt.push_str(
-                        "— [if context exists] Participants were already identified in the previous segment — \
-                         keep the same designations for the same voices.\n",
-                    );
+                DiarizationMode::Universal => {
+                    if is_russian {
+                        self.build_universal_prompt_ru(&mut prompt, context);
+                    } else {
+                        self.build_universal_prompt_en(&mut prompt, context);
+                    }
                 }
-
-                prompt.push_str("\n# Speech Cleanup\n\n");
-                prompt.push_str("— The transcription must be verbatim, except for the following:\n");
-                prompt.push_str("  — Remove hesitation pauses: \"uh\", \"um\", \"hmm\" and similar.\n");
-                prompt.push_str(
-                    "  — Remove filler words: like, you know, so, basically, actually, I mean, sort of, kind of.\n",
-                );
-                prompt.push_str(
-                    "  — Remove false starts and self-corrections — keep only the corrected version.\n",
-                );
-                prompt.push_str("  — Remove stutters and word repetitions.\n");
-                prompt.push_str(
-                    "— Use punctuation to indicate natural pauses instead of filler words.\n\n",
-                );
-                prompt.push_str("# Output Format\n\n");
-                prompt.push_str("[HH:MM:SS.mmm] Role: utterance text\n\n");
-                prompt.push_str("Example:\n");
-                prompt.push_str("[00:00:03.000] Judge: The court is hearing the civil case of Ivanov v. Petrov.\n");
-                prompt.push_str("[00:00:08.500] Plaintiff's Counsel: I request that the claims be granted in full.\n");
-                prompt.push_str("[00:00:12.200] Defendant Petrov: I object.\n");
-                prompt.push_str("[00:00:14.800] Defendant Stepanova: I support the objection.\n");
             }
         }
 
@@ -708,15 +719,126 @@ impl TranscriptionEngine {
         self.context_manager.clear_context();
     }
 
+    fn build_universal_prompt_ru(&self, prompt: &mut String, context: Option<&String>) {
+        prompt.push_str("\n\n# Задача\n\n");
+        prompt.push_str("Точно транскрибировать аудиозапись по репликам говорящих.\n\n");
+        prompt.push_str("# Идентификация говорящих\n\n");
+        prompt.push_str(
+            "— Раздели реплики по говорящим. По умолчанию используй обозначения: \
+             Спикер 1, Спикер 2, Спикер 3 и т.д.\n",
+        );
+        prompt.push_str(
+            "— Если говорящий представился или его явно назвали по имени — используй это имя далее.\n",
+        );
+        prompt.push_str(
+            "— НЕ выдумывай имена и роли говорящих. Используй только те, которые явно прозвучали в аудио.\n",
+        );
+        prompt.push_str(
+            "— Сохраняй одинаковые обозначения говорящих на протяжении всего сегмента.\n",
+        );
+        prompt.push_str(
+            "— НИКОГДА не пропускай метку говорящего. Каждая реплика ОБЯЗАНА иметь префикс с обозначением говорящего.\n",
+        );
+
+        if context.is_some() {
+            prompt.push_str(
+                "— [если есть контекст] В предыдущем сегменте уже были определены говорящие — \
+                 сохраняй те же обозначения для тех же голосов.\n",
+            );
+        }
+
+        prompt.push_str("\n# Очистка речи\n\n");
+        prompt.push_str("— Транскрипция должна быть дословной, за исключением следующего:\n");
+        prompt.push_str("  — Удаляй паузы хезитации: «э-э», «м-м», «а-а», «хм» и подобные.\n");
+        prompt.push_str(
+            "  — Удаляй слова-паразиты: эм, ну, вот, как бы, типа, значит, то есть, короче.\n",
+        );
+        prompt.push_str(
+            "  — Удаляй фальстарты и самоисправления — оставляй только исправленную версию.\n",
+        );
+        prompt.push_str("  — Удаляй заикания и повторы слов.\n");
+        prompt.push_str(
+            "— Используй пунктуацию для обозначения естественных пауз вместо слов-паразитов.\n\n",
+        );
+        prompt.push_str("# Формат вывода\n\n");
+        prompt.push_str("[HH:MM:SS.mmm] Говорящий: текст реплики\n\n");
+        prompt.push_str("Пример:\n");
+        prompt.push_str("[00:00:03.000] Спикер 1: Добрый день, начинаем совещание.\n");
+        prompt.push_str("[00:00:08.500] Спикер 2: Здравствуйте, у меня вопрос по повестке.\n");
+        prompt.push_str("[00:00:12.200] Алексей: Давайте начнём с первого пункта.\n");
+    }
+
+    fn build_universal_prompt_en(&self, prompt: &mut String, context: Option<&String>) {
+        prompt.push_str("\n\n# Task\n\n");
+        prompt.push_str("Accurately transcribe the audio recording by utterances of the speakers.\n\n");
+        prompt.push_str("# Speaker Identification\n\n");
+        prompt.push_str(
+            "— Split utterances by speakers. By default use designations: \
+             Speaker 1, Speaker 2, Speaker 3, etc.\n",
+        );
+        prompt.push_str(
+            "— If a speaker introduced themselves or was explicitly called by name, use that name going forward.\n",
+        );
+        prompt.push_str(
+            "— Do NOT invent names or roles for speakers. Only use those explicitly heard in the audio.\n",
+        );
+        prompt.push_str(
+            "— Keep the same speaker designations consistent throughout the segment.\n",
+        );
+        prompt.push_str(
+            "— NEVER omit a speaker label. Every utterance MUST have a speaker designation prefix.\n",
+        );
+
+        if context.is_some() {
+            prompt.push_str(
+                "— [if context exists] Speakers were already identified in the previous segment — \
+                 keep the same designations for the same voices.\n",
+            );
+        }
+
+        prompt.push_str("\n# Speech Cleanup\n\n");
+        prompt.push_str("— The transcription must be verbatim, except for the following:\n");
+        prompt.push_str("  — Remove hesitation pauses: \"uh\", \"um\", \"hmm\" and similar.\n");
+        prompt.push_str(
+            "  — Remove filler words: like, you know, so, basically, actually, I mean, sort of, kind of.\n",
+        );
+        prompt.push_str(
+            "  — Remove false starts and self-corrections — keep only the corrected version.\n",
+        );
+        prompt.push_str("  — Remove stutters and word repetitions.\n");
+        prompt.push_str(
+            "— Use punctuation to indicate natural pauses instead of filler words.\n\n",
+        );
+        prompt.push_str("# Output Format\n\n");
+        prompt.push_str("[HH:MM:SS.mmm] Speaker: utterance text\n\n");
+        prompt.push_str("Example:\n");
+        prompt.push_str("[00:00:03.000] Speaker 1: Good afternoon, let's start the meeting.\n");
+        prompt.push_str("[00:00:08.500] Speaker 2: Hello, I have a question about the agenda.\n");
+        prompt.push_str("[00:00:12.200] Alex: Let's begin with the first item.\n");
+    }
+
     fn build_system_instruction(&self) -> Option<String> {
         if !self.options.speaker_diarization {
             return None;
         }
 
-        let instruction = if matches!(self.options.language, Language::Russian) {
-            "Ты — профессиональный судебный секретарь-стенографист."
-        } else {
-            "You are a professional court clerk and stenographer."
+        let is_russian = matches!(self.options.language, Language::Russian | Language::Auto);
+
+        let instruction = match self.options.diarization_mode {
+            DiarizationMode::Court => {
+                if is_russian {
+                    "Ты — профессиональный судебный секретарь-стенографист."
+                } else {
+                    "You are a professional court clerk and stenographer."
+                }
+            }
+            DiarizationMode::Universal => {
+                if is_russian {
+                    "Ты — профессиональный стенографист."
+                } else {
+                    "You are a professional transcriptionist."
+                }
+            }
         };
 
         Some(instruction.to_string())
@@ -902,6 +1024,27 @@ mod tests {
         TranscriptionEngine::new(client, options)
     }
 
+    fn make_engine_with_mode(
+        speaker_diarization: bool,
+        language: Language,
+        diarization_mode: DiarizationMode,
+    ) -> TranscriptionEngine {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let client = rt
+            .block_on(GeminiClient::new(
+                "test-key".to_string(),
+                GeminiModel::Flash25,
+            ))
+            .unwrap();
+        let options = TranscriptionOptions {
+            speaker_diarization,
+            language,
+            diarization_mode,
+            ..Default::default()
+        };
+        TranscriptionEngine::new(client, options)
+    }
+
     fn make_chunk(start: f64, end: f64) -> AudioChunk {
         AudioChunk {
             path: std::path::PathBuf::from("/tmp/test.wav"),
@@ -916,17 +1059,17 @@ mod tests {
 
     #[test]
     fn test_build_system_instruction_diarization_on_auto() {
-        let engine = make_engine(true);
+        let engine = make_engine_with_mode(true, Language::Auto, DiarizationMode::Court);
         let instruction = engine.build_system_instruction();
         assert!(instruction.is_some());
         let text = instruction.unwrap();
-        assert!(text.contains("court clerk"));
-        assert!(text.contains("stenographer"));
+        assert!(text.contains("судебный"));
+        assert!(text.contains("стенографист"));
     }
 
     #[test]
     fn test_build_system_instruction_diarization_on_russian() {
-        let engine = make_engine_with_language(true, Language::Russian);
+        let engine = make_engine_with_mode(true, Language::Russian, DiarizationMode::Court);
         let instruction = engine.build_system_instruction();
         assert!(instruction.is_some());
         let text = instruction.unwrap();
@@ -943,21 +1086,20 @@ mod tests {
     // --- build_prompt with diarization ---
 
     #[test]
-    fn test_build_prompt_diarization_on_auto_includes_english_speaker_instructions() {
+    fn test_build_prompt_diarization_on_auto_includes_russian_universal_instructions() {
         let engine = make_engine(true);
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(prompt.contains("Participant Identification"));
-        assert!(prompt.contains("Participant 1"));
-        assert!(prompt.contains("Judge"));
-        assert!(prompt.contains("utterance text"));
-        assert!(prompt.contains("court hearing"));
+        assert!(prompt.contains("Идентификация говорящих"));
+        assert!(prompt.contains("Спикер 1"));
+        assert!(!prompt.contains("Судья"));
+        assert!(!prompt.contains("court hearing"));
     }
 
     #[test]
     fn test_build_prompt_diarization_on_russian_includes_russian_speaker_instructions() {
-        let engine = make_engine_with_language(true, Language::Russian);
+        let engine = make_engine_with_mode(true, Language::Russian, DiarizationMode::Court);
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
@@ -969,15 +1111,15 @@ mod tests {
     }
 
     #[test]
-    fn test_build_prompt_diarization_on_auto_includes_english_filler_removal() {
+    fn test_build_prompt_diarization_on_auto_includes_russian_filler_removal() {
         let engine = make_engine(true);
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
-        assert!(prompt.contains("Speech Cleanup"));
-        assert!(prompt.contains("filler words"));
-        assert!(prompt.contains("false starts"));
-        assert!(prompt.contains("stutters"));
+        assert!(prompt.contains("Очистка речи"));
+        assert!(prompt.contains("слова-паразиты"));
+        assert!(prompt.contains("фальстарты"));
+        assert!(prompt.contains("заикания"));
     }
 
     #[test]
@@ -1009,11 +1151,11 @@ mod tests {
     fn test_build_prompt_diarization_with_context_includes_continuity_auto() {
         let engine = make_engine(true);
         let chunk = make_chunk(30.0, 60.0);
-        let context = "Speaker 1: Hello, how are you?".to_string();
+        let context = "Спикер 1: Привет, как дела?".to_string();
         let prompt = engine.build_prompt(&chunk, Some(&context));
 
-        assert!(prompt.contains("previous segment"));
-        assert!(prompt.contains("same designations"));
+        assert!(prompt.contains("предыдущем сегменте"));
+        assert!(prompt.contains("те же обозначения"));
     }
 
     #[test]
@@ -1054,11 +1196,139 @@ mod tests {
 
     #[test]
     fn test_build_prompt_diarization_english_uses_english_instructions() {
-        let engine = make_engine_with_language(true, Language::English);
+        let engine = make_engine_with_mode(true, Language::English, DiarizationMode::Court);
         let chunk = make_chunk(0.0, 30.0);
         let prompt = engine.build_prompt(&chunk, None);
 
         assert!(prompt.contains("Participant Identification"));
         assert!(!prompt.contains("Идентификация участников"));
+    }
+
+    // --- Universal mode tests ---
+
+    #[test]
+    fn test_build_prompt_universal_russian() {
+        let engine = make_engine_with_mode(true, Language::Russian, DiarizationMode::Universal);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+        assert!(prompt.contains("Идентификация говорящих"));
+        assert!(prompt.contains("Спикер 1"));
+        assert!(!prompt.contains("Судья"));
+        assert!(!prompt.contains("судебного заседания"));
+        assert!(prompt.contains("Очистка речи"));
+        assert!(prompt.contains("НИКОГДА не пропускай метку говорящего"));
+        assert!(prompt.contains("представился"));
+        assert!(prompt.contains("НЕ выдумывай"));
+    }
+
+    #[test]
+    fn test_build_prompt_universal_english() {
+        let engine = make_engine_with_mode(true, Language::English, DiarizationMode::Universal);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+        assert!(prompt.contains("Speaker Identification"));
+        assert!(prompt.contains("Speaker 1"));
+        assert!(!prompt.contains("Judge"));
+        assert!(!prompt.contains("court hearing"));
+        assert!(prompt.contains("Speech Cleanup"));
+        assert!(prompt.contains("NEVER omit a speaker label"));
+        assert!(prompt.contains("introduced themselves"));
+        assert!(prompt.contains("Do NOT invent"));
+    }
+
+    #[test]
+    fn test_build_prompt_universal_auto_uses_russian() {
+        let engine = make_engine_with_mode(true, Language::Auto, DiarizationMode::Universal);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+        assert!(prompt.contains("Идентификация говорящих"));
+        assert!(prompt.contains("Спикер 1"));
+        assert!(!prompt.contains("Speaker Identification"));
+    }
+
+    #[test]
+    fn test_build_prompt_court_russian_unchanged() {
+        let engine = make_engine_with_mode(true, Language::Russian, DiarizationMode::Court);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+        assert!(prompt.contains("судебного заседания"));
+        assert!(prompt.contains("Судья"));
+        assert!(prompt.contains("Идентификация участников"));
+    }
+
+    #[test]
+    fn test_build_prompt_court_auto_uses_russian() {
+        let engine = make_engine_with_mode(true, Language::Auto, DiarizationMode::Court);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+        assert!(prompt.contains("судебного заседания"));
+        assert!(prompt.contains("Судья"));
+    }
+
+    #[test]
+    fn test_build_prompt_diarization_off_ignores_mode() {
+        let engine = make_engine_with_mode(false, Language::Russian, DiarizationMode::Court);
+        let chunk = make_chunk(0.0, 30.0);
+        let prompt = engine.build_prompt(&chunk, None);
+        assert!(!prompt.contains("судебного заседания"));
+        assert!(!prompt.contains("Идентификация"));
+    }
+
+    #[test]
+    fn test_build_prompt_universal_with_context_continuity() {
+        let engine = make_engine_with_mode(true, Language::Russian, DiarizationMode::Universal);
+        let chunk = make_chunk(30.0, 60.0);
+        let context = "Спикер 1: Привет".to_string();
+        let prompt = engine.build_prompt(&chunk, Some(&context));
+        assert!(prompt.contains("предыдущем сегменте"));
+        assert!(prompt.contains("те же обозначения"));
+    }
+
+    #[test]
+    fn test_system_instruction_universal_russian() {
+        let engine = make_engine_with_mode(true, Language::Russian, DiarizationMode::Universal);
+        let instruction = engine.build_system_instruction();
+        assert!(instruction.is_some());
+        let text = instruction.unwrap();
+        assert!(text.contains("стенографист"));
+        assert!(!text.contains("судебный"));
+    }
+
+    #[test]
+    fn test_system_instruction_universal_english() {
+        let engine = make_engine_with_mode(true, Language::English, DiarizationMode::Universal);
+        let instruction = engine.build_system_instruction();
+        assert!(instruction.is_some());
+        let text = instruction.unwrap();
+        assert!(text.contains("transcriptionist"));
+        assert!(!text.contains("court"));
+    }
+
+    #[test]
+    fn test_system_instruction_universal_auto_uses_russian() {
+        let engine = make_engine_with_mode(true, Language::Auto, DiarizationMode::Universal);
+        let instruction = engine.build_system_instruction();
+        assert!(instruction.is_some());
+        let text = instruction.unwrap();
+        assert!(text.contains("стенографист"));
+    }
+
+    #[test]
+    fn test_system_instruction_court_russian() {
+        let engine = make_engine_with_mode(true, Language::Russian, DiarizationMode::Court);
+        let instruction = engine.build_system_instruction();
+        assert!(instruction.is_some());
+        let text = instruction.unwrap();
+        assert!(text.contains("судебный"));
+        assert!(text.contains("стенографист"));
+    }
+
+    #[test]
+    fn test_system_instruction_court_auto_uses_russian() {
+        let engine = make_engine_with_mode(true, Language::Auto, DiarizationMode::Court);
+        let instruction = engine.build_system_instruction();
+        assert!(instruction.is_some());
+        let text = instruction.unwrap();
+        assert!(text.contains("судебный"));
     }
 }
