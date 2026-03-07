@@ -801,7 +801,7 @@ pub async fn transcribe_segments(
 ) -> Result<TranscribeSegmentsResponse, String> {
     use crate::gemini::{GeminiClient, GeminiModel};
     use crate::gemini::models::{Language, PunctuationMode, OutputFormat};
-    use crate::gemini::transcription::{TranscriptionEngine, TranscriptionOptions};
+    use crate::gemini::transcription::{DiarizationMode, TranscriptionEngine, TranscriptionOptions};
 
     println!("Starting transcription for {} segments", request.segments.len());
 
@@ -833,6 +833,7 @@ pub async fn transcribe_segments(
         language,
         include_timestamps: request.include_timestamps,
         speaker_diarization: request.speaker_diarization,
+        diarization_mode: DiarizationMode::default(),
         punctuation_mode: PunctuationMode::Auto,
         output_format: OutputFormat::PlainText,
         temperature: 0.0,

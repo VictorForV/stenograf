@@ -4,7 +4,7 @@ use crate::audio::{AudioProcessor, ProcessingOptions};
 use crate::gemini::models::{Language, OutputFormat, PunctuationMode};
 use crate::gemini::transcription::AudioChunk as GeminiAudioChunk;
 use crate::gemini::{
-    ChunkTranscription, GeminiClient, GeminiModel, TranscriptionEngine, TranscriptionOptions,
+    ChunkTranscription, DiarizationMode, GeminiClient, GeminiModel, TranscriptionEngine, TranscriptionOptions,
 };
 use crate::merger::{FileFormat, MergeOptions, TranscriptionMerger};
 use crate::storage::{ResultCache, StorageManager, WorkspaceInfo};
@@ -723,6 +723,7 @@ impl TranscriptionPipeline {
             language: Self::resolve_language(config.language.as_deref()),
             include_timestamps: config.include_timestamps,
             speaker_diarization: config.speaker_diarization,
+            diarization_mode: DiarizationMode::default(),
             punctuation_mode: PunctuationMode::Auto,
             output_format: OutputFormat::PlainText,
             temperature: config.temperature,

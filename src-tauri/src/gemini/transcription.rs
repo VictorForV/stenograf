@@ -15,11 +15,33 @@ pub struct TranscriptionEngine {
     debug_dir: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum DiarizationMode {
+    Universal,
+    Court,
+}
+
+impl Default for DiarizationMode {
+    fn default() -> Self {
+        DiarizationMode::Universal
+    }
+}
+
+impl DiarizationMode {
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "court" => DiarizationMode::Court,
+            _ => DiarizationMode::Universal,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranscriptionOptions {
     pub language: Language,
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
+    pub diarization_mode: DiarizationMode,
     pub punctuation_mode: PunctuationMode,
     pub output_format: OutputFormat,
     pub temperature: f32,
@@ -32,6 +54,7 @@ impl Default for TranscriptionOptions {
             language: Language::Russian,
             include_timestamps: true,
             speaker_diarization: false,
+            diarization_mode: DiarizationMode::default(),
             punctuation_mode: PunctuationMode::Auto,
             output_format: OutputFormat::PlainText,
             temperature: 0.0,

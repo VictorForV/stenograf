@@ -6,4 +6,4 @@ pub mod transcription;
 
 pub use client::GeminiClient;
 pub use models::GeminiModel;
-pub use transcription::{ChunkTranscription, TranscriptionEngine, TranscriptionOptions};
+pub use transcription::{ChunkTranscription, DiarizationMode, TranscriptionEngine, TranscriptionOptions};
