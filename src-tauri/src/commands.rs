@@ -1168,7 +1168,7 @@ impl Default for PipelineSettingsData {
             include_timestamps: true,
             speaker_diarization: false,
             temperature: 0.0,
-            diarization_mode: "auto".to_string(),
+            diarization_mode: "universal".to_string(),
             context_window: 500,
             output_format: "txt".to_string(),
             timecode_format: "mm_ss".to_string(),
