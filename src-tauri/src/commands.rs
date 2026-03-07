@@ -725,6 +725,8 @@ pub struct TranscribeSegmentsRequest {
     pub language: String,
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
+    pub temperature: f32,
+    pub diarization_mode: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -777,6 +779,8 @@ pub struct FullPipelineRequest {
     pub language: String,
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
+    pub temperature: f32,
+    pub diarization_mode: String,
     pub output_format: String,
     pub timecode_format: String,
     pub include_extended_info: bool,
@@ -833,10 +837,10 @@ pub async fn transcribe_segments(
         language,
         include_timestamps: request.include_timestamps,
         speaker_diarization: request.speaker_diarization,
-        diarization_mode: DiarizationMode::default(),
+        diarization_mode: DiarizationMode::from_str(&request.diarization_mode),
         punctuation_mode: PunctuationMode::Auto,
         output_format: OutputFormat::PlainText,
-        temperature: 0.0,
+        temperature: request.temperature,
         context_window: 500,
     };
 
@@ -1132,6 +1136,7 @@ pub struct PipelineSettingsData {
     pub include_timestamps: bool,
     pub speaker_diarization: bool,
     pub temperature: f32,
+    pub diarization_mode: String,
     pub context_window: usize,
     pub output_format: String,
     pub timecode_format: String,
@@ -1163,6 +1168,7 @@ impl Default for PipelineSettingsData {
             include_timestamps: true,
             speaker_diarization: false,
             temperature: 0.0,
+            diarization_mode: "auto".to_string(),
             context_window: 500,
             output_format: "txt".to_string(),
             timecode_format: "mm_ss".to_string(),
@@ -1378,6 +1384,8 @@ pub async fn run_full_transcription_pipeline(
         language: request.language,
         include_timestamps: request.include_timestamps,
         speaker_diarization: request.speaker_diarization,
+        temperature: request.temperature,
+        diarization_mode: request.diarization_mode,
     };
 
     let _ = window.emit("pipeline-stage", PipelineStageEvent {
