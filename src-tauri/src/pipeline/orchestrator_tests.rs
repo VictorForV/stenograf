@@ -1,4 +1,5 @@
 use super::*;
+use crate::gemini::transcription::DiarizationMode;
 use tempfile::TempDir;
 
 #[test]
@@ -14,6 +15,7 @@ fn test_pipeline_config_default() {
     assert!(config.use_silence_detection);
     assert!(config.include_timestamps);
     assert!(!config.speaker_diarization);
+    assert_eq!(config.diarization_mode, Some("universal".to_string()));
     assert_eq!(config.temperature, 0.0);
     assert_eq!(config.context_window, 500);
     assert!(config.use_cache);
@@ -96,6 +98,7 @@ fn test_build_transcription_options() {
         language: Some("ru".to_string()),
         include_timestamps: true,
         speaker_diarization: false,
+        diarization_mode: Some("court".to_string()),
         temperature: 0.5,
         context_window: 1000,
         ..PipelineConfig::default()
@@ -110,6 +113,45 @@ fn test_build_transcription_options() {
     assert_eq!(options.context_window, 1000);
     assert!(matches!(options.punctuation_mode, PunctuationMode::Auto));
     assert!(matches!(options.output_format, OutputFormat::PlainText));
+    assert!(matches!(options.diarization_mode, DiarizationMode::Court));
+}
+
+#[test]
+fn test_config_hash_ignores_diarization_mode_when_off() {
+    let pipeline = TranscriptionPipeline::new();
+    let config1 = PipelineConfig {
+        speaker_diarization: false,
+        diarization_mode: Some("universal".to_string()),
+        ..PipelineConfig::default()
+    };
+    let config2 = PipelineConfig {
+        speaker_diarization: false,
+        diarization_mode: Some("court".to_string()),
+        ..PipelineConfig::default()
+    };
+    assert_eq!(
+        pipeline.calculate_config_hash(&config1),
+        pipeline.calculate_config_hash(&config2),
+    );
+}
+
+#[test]
+fn test_config_hash_differs_by_diarization_mode_when_on() {
+    let pipeline = TranscriptionPipeline::new();
+    let config1 = PipelineConfig {
+        speaker_diarization: true,
+        diarization_mode: Some("universal".to_string()),
+        ..PipelineConfig::default()
+    };
+    let config2 = PipelineConfig {
+        speaker_diarization: true,
+        diarization_mode: Some("court".to_string()),
+        ..PipelineConfig::default()
+    };
+    assert_ne!(
+        pipeline.calculate_config_hash(&config1),
+        pipeline.calculate_config_hash(&config2),
+    );
 }
 
 #[tokio::test]

@@ -1206,6 +1206,7 @@ pub fn settings_to_pipeline_config(settings: PipelineSettingsData, api_key: Opti
         language: Some(settings.language),
         include_timestamps: settings.include_timestamps,
         speaker_diarization: settings.speaker_diarization,
+        diarization_mode: Some(settings.diarization_mode),
         temperature: settings.temperature,
         context_window: settings.context_window,
         use_cache: settings.use_cache,
