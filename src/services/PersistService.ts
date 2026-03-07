@@ -15,6 +15,7 @@ export interface PipelineSettings {
   language: string;
   includeTimestamps: boolean;
   speakerDiarization: boolean;
+  diarizationMode: 'universal' | 'court';
   temperature: number;
   contextWindow: number;
 
@@ -43,6 +44,7 @@ export const DEFAULT_SETTINGS: PipelineSettings = {
   language: 'ru',
   includeTimestamps: true,
   speakerDiarization: false,
+  diarizationMode: 'universal',
   temperature: 0.0,
   contextWindow: 500,
 
@@ -250,6 +252,11 @@ export class PersistService {
 
     if (typeof settings.speakerDiarization === 'boolean') {
       validated.speakerDiarization = settings.speakerDiarization;
+    }
+
+    const validModes = ['universal', 'court'];
+    if (typeof settings.diarizationMode === 'string' && validModes.includes(settings.diarizationMode)) {
+      validated.diarizationMode = settings.diarizationMode as 'universal' | 'court';
     }
 
     if (typeof settings.temperature === 'number') {

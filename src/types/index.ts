@@ -111,6 +111,7 @@ export interface PipelineConfig {
   language?: string;
   include_timestamps: boolean;
   speaker_diarization: boolean;
+  diarization_mode: 'universal' | 'court';
   temperature: number;
   context_window: number;
   use_cache: boolean;
