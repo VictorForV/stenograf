@@ -590,6 +590,84 @@ h1 {
 }
 
 /* ============================
+   Segmented Control (Provider Selector)
+   ============================ */
+.segmented-control {
+  display: flex;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 3px;
+  margin-bottom: 8px;
+}
+
+.segmented-control__btn {
+  flex: 1;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+}
+
+.segmented-control__btn:hover {
+  color: var(--text-primary);
+}
+
+.segmented-control__btn.active {
+  background: var(--accent-primary);
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* ============================
+   Connection Status
+   ============================ */
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.connection-status.status-success {
+  background: var(--success-light);
+  color: var(--success);
+}
+
+.connection-status.status-error {
+  background: var(--danger-light);
+  color: var(--danger);
+}
+
+.connection-status.status-idle {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+}
+
+/* ============================
+   Local Server Settings Block
+   ============================ */
+.local-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 8px;
+}
+
+.local-settings .settings-grid {
+  margin-bottom: 0;
+}
+
+/* ============================
    Accordion
    ============================ */
 .accordion-section {
