@@ -40,7 +40,8 @@ fn main() {
             restore_pipeline_state,
             get_pipeline_settings,
             settings_to_pipeline_config,
-            read_text_file
+            read_text_file,
+            test_provider_connection
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

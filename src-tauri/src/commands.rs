@@ -10,7 +10,8 @@ use crate::merger::{FileFormat, MergeOptions, TranscriptionMerger};
 use crate::pipeline::{
     PipelineConfig, PipelineEvent, PipelineState, PipelineStateManager, TranscriptionPipeline,
 };
-use crate::provider::ProviderId;
+use crate::local_server::LocalServerClient;
+use crate::provider::{ProviderId, ProviderHealth};
 use crate::security::SecureStorage;
 use tokio::fs;
 
@@ -1523,6 +1524,61 @@ pub async fn run_full_transcription_pipeline(
         message: pipeline_message,
         usage_summary: transcription_result.usage_summary,
     })
+}
+
+#[tauri::command]
+pub async fn test_provider_connection(
+    provider: ProviderId,
+    server_url: Option<String>,
+) -> Result<ProviderHealth, String> {
+    match provider {
+        ProviderId::GeminiCloud => {
+            let storage = SecureStorage::new();
+            let has_key = storage.has_provider_key(ProviderId::GeminiCloud).await;
+            Ok(ProviderHealth {
+                ok: has_key,
+                provider: ProviderId::GeminiCloud,
+                endpoint: None,
+                server_version: None,
+                account_label: None,
+                message: if has_key {
+                    "API key configured".to_string()
+                } else {
+                    "No API key stored".to_string()
+                },
+            })
+        }
+        ProviderId::LocalServer => {
+            let url = server_url.ok_or("Server URL is required")?;
+            if url.trim().is_empty() {
+                return Err("Server URL is empty".to_string());
+            }
+
+            let storage = SecureStorage::new();
+            let api_key = storage
+                .retrieve_provider_key(ProviderId::LocalServer)
+                .await
+                .map_err(|_| "No Local Server API key saved".to_string())?;
+
+            let client = LocalServerClient::new(&url, &api_key);
+
+            // Step 1: health check
+            let health = client.health_check().await.map_err(|e| e.to_string())?;
+
+            // Step 2: auth check
+            let auth = client.auth_check().await.map_err(|e| e.to_string())?;
+
+            let message = format!("Connected: stenograf-locald v{}", health.version);
+            Ok(ProviderHealth {
+                ok: true,
+                provider: ProviderId::LocalServer,
+                endpoint: Some(url),
+                server_version: Some(health.version),
+                account_label: Some(format!("{} ({})", auth.key_name, auth.key_prefix)),
+                message,
+            })
+        }
+    }
 }
 
 #[cfg(test)]
