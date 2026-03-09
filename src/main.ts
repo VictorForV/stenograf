@@ -872,6 +872,7 @@ class App {
     // Show execution area + footer
     document.getElementById('executionArea')!.style.display = 'block';
     this.showFooter();
+    this.setupExecutionArea();
 
     // Reset exec cards
     ['execSplitting', 'execTranscription', 'execMerging'].forEach((id) => {
@@ -1168,7 +1169,8 @@ class App {
     // Pipeline stage events
     this.unlisteners.push(await this.listen<PipelineStageEvent>('pipeline-stage', (event) => {
       const data = event.payload;
-      const stage = data.stage as PipelineStage;
+      const rawStage = data.stage as string;
+      const stage = this.mapStageToExecId(rawStage);
       const status = data.status as StageStatus;
       this.setStageStatus(stage, status);
 
@@ -1251,6 +1253,51 @@ class App {
         }, 1000);
       }
     }));
+  }
+
+  // ---- Execution Area Adaptation -----------------------------------------
+
+  private setupExecutionArea(): void {
+    const isLocal = this.state.provider === 'local_server';
+
+    // Update exec card titles
+    const titles = isLocal
+      ? ['Отправка файла', 'Расшифровка', 'Сохранение']
+      : ['Деление файла', 'Расшифровка', 'Объединение и экспорт'];
+
+    const execCards = ['execSplitting', 'execTranscription', 'execMerging'];
+    execCards.forEach((id, i) => {
+      const title = document.querySelector(`#${id} .exec-title`);
+      if (title) title.textContent = titles[i];
+    });
+
+    // Update footer labels
+    const footerLabels = isLocal
+      ? ['Отправка', 'Расшифровка', 'Сохранение']
+      : ['Деление', 'Расшифровка', 'Экспорт'];
+
+    const footerStages = ['footerSplitting', 'footerTranscription', 'footerMerging'];
+    footerStages.forEach((id, i) => {
+      const label = document.querySelector(`#${id} .footer-label`);
+      if (label) label.textContent = footerLabels[i];
+    });
+
+    // Hide segment progress list and usage for local
+    document.getElementById('segmentProgressList')!.style.display = isLocal ? 'none' : '';
+    document.getElementById('transcriptionUsage')!.style.display = 'none';
+    document.getElementById('finalUsageSummary')!.style.display = 'none';
+  }
+
+  private mapStageToExecId(stage: string): PipelineStage {
+    const stageMap: Record<string, PipelineStage> = {
+      'splitting': 'splitting',
+      'transcription': 'transcription',
+      'merging': 'merging',
+      'uploading': 'splitting',
+      'transcribing': 'transcription',
+      'saving': 'merging',
+    };
+    return stageMap[stage] || (stage as PipelineStage);
   }
 
   // ---- Stage Management -------------------------------------------------
