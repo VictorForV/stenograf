@@ -82,8 +82,12 @@
     <section class="card" id="settingsBlock">
       <div class="card-header">
         <h2>Настройки</h2>
+        <div class="segmented-control" id="providerSelector" style="margin-top: 12px;">
+          <button class="segmented-control__btn active" data-provider="gemini_cloud">Gemini Cloud</button>
+          <button class="segmented-control__btn" data-provider="local_server">Local Server</button>
+        </div>
       </div>
-      <div class="card-body" style="padding-top: 0;">
+      <div class="card-body" id="geminiSettings" style="padding-top: 0;">
 
         <!-- Accordion: Splitting -->
         <div class="accordion-section" data-accordion="splitting">
@@ -225,7 +229,68 @@
                 </label>
               </div>
             </div>
-            <div class="output-settings" style="margin-top: 16px;">
+          </div>
+        </div>
+
+        <!-- Gemini API Key -->
+        <div style="padding-top: 16px; border-top: 1px solid var(--border-color);">
+          <label class="form-label" for="geminiApiKeyInput">API ключ Gemini</label>
+          <div class="api-input-group">
+            <input type="password" class="form-input" id="geminiApiKeyInput" placeholder="AIza...">
+            <button class="btn btn-secondary btn-small" id="saveGeminiKeyBtn">Сохранить</button>
+            <button class="btn btn-secondary btn-small" id="removeGeminiKeyBtn">Удалить</button>
+          </div>
+          <div class="status status-warning" id="geminiKeyStatus" style="display: none;"></div>
+        </div>
+      </div>
+
+      <!-- Local Server Settings -->
+      <div class="card-body local-settings" id="localSettings" style="display: none;">
+        <!-- Connection -->
+        <div class="settings-grid">
+          <div class="settings-group">
+            <label class="form-label" for="localServerUrl">URL сервера</label>
+            <input type="text" class="form-input" id="localServerUrl" placeholder="http://127.0.0.1:3470">
+          </div>
+          <div class="settings-group">
+            <label class="form-label" for="localApiKeyInput">API ключ Local Server</label>
+            <div class="api-input-group">
+              <input type="password" class="form-input" id="localApiKeyInput" placeholder="sl_...">
+              <button class="btn btn-secondary btn-small" id="saveLocalKeyBtn">Сохранить</button>
+              <button class="btn btn-secondary btn-small" id="removeLocalKeyBtn">Удалить</button>
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <button class="btn btn-secondary btn-small" id="testConnectionBtn" disabled>Проверить подключение</button>
+          <div class="connection-status status-idle" id="connectionStatus">Не проверено</div>
+        </div>
+        <div class="status status-warning" id="localKeyStatus" style="display: none;"></div>
+
+        <!-- Diarization -->
+        <div>
+          <label class="form-checkbox">
+            <input type="checkbox" id="localSpeakerDiarization">
+            <div class="form-checkbox-label">
+              <span class="form-checkbox-title">Определять спикеров</span>
+              <span class="form-checkbox-desc">Различать разных говорящих в записи</span>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <!-- Shared output settings (both providers) -->
+      <div class="card-body" id="sharedOutputSettings" style="padding-top: 0;">
+        <div class="accordion-section" data-accordion="output">
+          <button class="accordion-trigger" type="button">
+            <svg class="accordion-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+            <span class="accordion-title">Сохранение</span>
+            <span class="accordion-summary" id="outputSummary"></span>
+          </button>
+          <div class="accordion-content">
+            <div class="output-settings">
               <div class="form-group">
                 <label class="form-label" for="outputPath">Путь для сохранения</label>
                 <div style="display: flex; gap: 8px;">
@@ -244,33 +309,19 @@
             </div>
           </div>
         </div>
-
       </div>
     </section>
 
     <!-- Block 3: Launch -->
     <section class="card" id="launchBlock">
-      <div class="card-body">
-        <div class="launch-layout">
-          <div class="launch-start">
-            <button class="btn btn-primary btn-large btn-glow" id="runPipelineBtn" disabled>
-              <svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="5 3 19 12 5 21 5 3"></polygon>
-              </svg>
-              Запустить конвейер
-            </button>
-            <p class="launch-hint">Деление, расшифровка и объединение в один клик</p>
-          </div>
-          <div class="launch-apikey">
-            <label class="form-label" for="apiKeyInput">API ключ Gemini</label>
-            <div class="api-input-group">
-              <input type="password" class="form-input" id="apiKeyInput" placeholder="AIza...">
-              <button class="btn btn-secondary btn-small" id="saveApiKeyBtn">Сохранить</button>
-              <button class="btn btn-secondary btn-small" id="removeApiKeyBtn">Удалить</button>
-            </div>
-            <div class="status status-warning" id="apiKeyStatus" style="display: none;"></div>
-          </div>
-        </div>
+      <div class="card-body" style="text-align: center; padding: 24px 32px;">
+        <button class="btn btn-primary btn-large btn-glow" id="runPipelineBtn" disabled>
+          <svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          Запустить конвейер
+        </button>
+        <p class="launch-hint" id="launchHint">Деление, расшифровка и объединение в один клик</p>
       </div>
     </section>
 
