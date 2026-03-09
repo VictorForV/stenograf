@@ -6,6 +6,7 @@
 mod audio;
 mod commands;
 mod ffmpeg;
+mod local_server;
 mod merger;
 
 // New modules for Gemini integration

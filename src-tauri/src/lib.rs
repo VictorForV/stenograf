@@ -2,6 +2,7 @@ pub mod audio;
 #[cfg(feature = "tauri-app")]
 pub mod commands;
 pub mod ffmpeg;
+pub mod local_server;
 pub mod merger;
 
 pub mod gemini;
