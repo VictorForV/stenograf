@@ -1226,7 +1226,7 @@ class App {
         : 'splitProgressText';
 
       (document.getElementById(fillId) as HTMLElement).style.width =
-        `${Math.min(100, progress)}%`;
+        `${Math.max(0, Math.min(100, progress))}%`;
       document.getElementById(textId)!.textContent = message;
     }));
 
