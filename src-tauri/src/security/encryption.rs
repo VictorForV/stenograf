@@ -79,12 +79,13 @@ impl SecureStorage {
     fn validate_key_format(&self, key: &str) -> bool {
         // Basic validation for Gemini API key format
         // Gemini API keys are typically 39 characters long with alphanumeric characters, dashes, and underscores
+        // Reject keys that look like local-server keys (sl_ prefix)
         use regex::Regex;
         lazy_static::lazy_static! {
             static ref API_KEY_REGEX: Regex = Regex::new(r"^[A-Za-z0-9\-_]{30,50}$").unwrap();
         }
 
-        !key.is_empty() && API_KEY_REGEX.is_match(key)
+        !key.is_empty() && !key.starts_with("sl_") && API_KEY_REGEX.is_match(key)
     }
 
     pub async fn update_api_key(&self, new_key: &str) -> Result<()> {
