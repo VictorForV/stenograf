@@ -620,12 +620,38 @@ async fn run_local_server_pipeline(
         "message": "Transcription in progress..."
     }));
 
+    let mut consecutive_errors: u32 = 0;
+    const MAX_CONSECUTIVE_ERRORS: u32 = 10;
+
     let final_job = loop {
         tokio::time::sleep(Duration::from_millis(1500)).await;
 
-        let status = client.get_job_status(&job.id)
-            .await
-            .map_err(|e| format!("Failed to poll job: {}", e))?;
+        let status = match client.get_job_status(&job.id).await {
+            Ok(s) => {
+                consecutive_errors = 0;
+                s
+            }
+            Err(e) => {
+                // Network errors during polling are NOT terminal (spec requirement).
+                // Retry up to MAX_CONSECUTIVE_ERRORS before giving up.
+                consecutive_errors += 1;
+                log::warn!(
+                    "Polling error ({}/{}): {}",
+                    consecutive_errors, MAX_CONSECUTIVE_ERRORS, e
+                );
+                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
+                    return Err(format!(
+                        "Lost connection to server after {} retries: {}",
+                        MAX_CONSECUTIVE_ERRORS, e
+                    ));
+                }
+                let _ = window.emit("processing-progress", serde_json::json!({
+                    "progress": -1,
+                    "message": format!("Connection issue, retrying ({}/{})...", consecutive_errors, MAX_CONSECUTIVE_ERRORS)
+                }));
+                continue;
+            }
+        };
 
         // Emit progress
         if let Some(progress) = status.progress {
@@ -666,9 +692,19 @@ async fn run_local_server_pipeline(
         .await
         .map_err(|e| format!("Failed to get result: {}", e))?;
 
-    // Write to file
+    // Write to file (match existing extension logic from export_merged_transcription)
     let output_dir = std::path::Path::new(&request.output_path);
-    let file_name = format!("{}.txt", request.file_name);
+    let known_extensions = ["txt", "srt", "md"];
+    let file_name = if request.file_name
+        .rsplit('.')
+        .next()
+        .map(|ext| known_extensions.contains(&ext))
+        .unwrap_or(false)
+    {
+        request.file_name.clone()
+    } else {
+        format!("{}.txt", request.file_name)
+    };
     let output_file = output_dir.join(&file_name);
 
     tokio::fs::write(&output_file, &result.text)
@@ -790,7 +826,41 @@ localServerUrl: '',
 localSpeakerDiarization: false,
 ```
 
-**Step 3: Add validation for new fields in validateSettings()**
+**Step 3: Fix getSettings() to merge stored data with defaults**
+
+Current `getSettings()` returns the raw stored object directly, which means old localStorage
+data missing new fields (`provider`, `localServerUrl`, `localSpeakerDiarization`) will cause
+undefined access. Replace `getSettings()` with a merge-with-defaults approach:
+
+```typescript
+async getSettings(): Promise<PipelineSettings> {
+  const stored = this.getStoredSettings();
+  if (!stored) return { ...DEFAULT_SETTINGS };
+
+  // Merge stored values on top of defaults — guarantees all fields exist
+  const merged: PipelineSettings = { ...DEFAULT_SETTINGS, ...stored };
+
+  // Migrate deprecated model IDs
+  const MODEL_MIGRATIONS: Record<string, string> = {
+    'gemini-2.0-flash': 'gemini-2.5-flash',
+    'gemini-2.0-flash-8b': 'gemini-2.5-flash-lite',
+    'gemini-2.0-flash-lite': 'gemini-2.5-flash-lite',
+    'gemini-1.5-flash': 'gemini-2.5-flash',
+  };
+  if (merged.model && MODEL_MIGRATIONS[merged.model]) {
+    merged.model = MODEL_MIGRATIONS[merged.model];
+  }
+
+  // Persist the merged result so future loads don't re-merge
+  this.saveSettings(merged);
+  return merged;
+}
+```
+
+This is a critical migration fix: any old localStorage blob without the new provider fields
+will get them from DEFAULT_SETTINGS on first load.
+
+**Step 4: Add validation for new fields in validateSettings()**
 
 ```typescript
 const validProviders = ['gemini_cloud', 'local_server'];
@@ -807,7 +877,7 @@ if (typeof settings.localSpeakerDiarization === 'boolean') {
 }
 ```
 
-**Step 4: Commit**
+**Step 5: Commit**
 
 ```bash
 git add src/services/PersistService.ts
@@ -988,27 +1058,52 @@ In `index.html`, replace the settings block header and add the segmented control
       </label>
     </div>
 
-    <!-- Output path & filename -->
-    <div class="settings-grid">
-      <div class="settings-group">
-        <label class="form-label" for="localOutputPath">Путь для сохранения</label>
-        <div style="display: flex; gap: 8px;">
-          <input type="text" class="form-input" id="localOutputPath" placeholder="Выберите папку..." readonly>
-          <button class="btn btn-secondary" id="selectLocalOutputPathBtn">
-            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-            </svg>
-          </button>
+    <!-- Output path & filename — shared with Gemini (same DOM elements) -->
+    <!-- NOTE: outputPath and outputFileName are NOT duplicated here.
+         They live in the Export accordion (Gemini panel) and are always visible
+         regardless of provider. We move them to a shared section below both panels.
+         See "Shared output settings" below. -->
+  </div>
+
+  <!-- Shared output settings (visible for both providers) -->
+  <div class="card-body" id="sharedOutputSettings" style="padding-top: 0;">
+    <div class="accordion-section" data-accordion="output">
+      <button class="accordion-trigger" type="button">
+        <svg class="accordion-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+        <span class="accordion-title">Сохранение</span>
+        <span class="accordion-summary" id="outputSummary"></span>
+      </button>
+      <div class="accordion-content">
+        <div class="output-settings">
+          <div class="form-group">
+            <label class="form-label" for="outputPath">Путь для сохранения</label>
+            <div style="display: flex; gap: 8px;">
+              <input type="text" class="form-input" id="outputPath" placeholder="Выберите папку..." readonly>
+              <button class="btn btn-secondary" id="selectOutputPathBtn">
+                <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="form-group" style="margin-top: 12px;">
+            <label class="form-label" for="outputFileName">Имя файла</label>
+            <input type="text" class="form-input" id="outputFileName" placeholder="merged_transcription" value="merged_transcription">
+          </div>
         </div>
-      </div>
-      <div class="settings-group">
-        <label class="form-label" for="localOutputFileName">Имя файла</label>
-        <input type="text" class="form-input" id="localOutputFileName" placeholder="transcription" value="transcription">
       </div>
     </div>
   </div>
 </section>
 ```
+
+**Important:** The outputPath and outputFileName fields are shared between providers.
+They use the same DOM IDs as before (`outputPath`, `outputFileName`), so existing
+save/restore logic continues to work. The Export accordion in Gemini settings should
+be modified to only contain format/timecode options; the output path/filename moves
+to this shared section.
 
 **Step 2: Simplify launchBlock**
 
@@ -1154,13 +1249,6 @@ private bindLaunchBlock(): void {
       (document.getElementById('localSpeakerDiarization') as HTMLInputElement).checked);
   });
 
-  // Local output path
-  document.getElementById('selectLocalOutputPathBtn')!.addEventListener('click', async () => {
-    const selected = await this.open({ directory: true });
-    if (selected && typeof selected === 'string') {
-      (document.getElementById('localOutputPath') as HTMLInputElement).value = selected;
-    }
-  });
 }
 ```
 
@@ -1333,21 +1421,44 @@ At the beginning of `runPipeline()`, add the provider field to the request objec
 ```typescript
 const provider = this.state.provider;
 
-// For local server, use local-specific fields
+// Output path and filename are shared between providers
+let outputPath = (document.getElementById('outputPath') as HTMLInputElement).value.trim();
+if (!outputPath && this.state.selectedFile) {
+  outputPath = this.getParentFolder(this.state.selectedFile);
+  (document.getElementById('outputPath') as HTMLInputElement).value = outputPath;
+}
+const fileName = (document.getElementById('outputFileName') as HTMLInputElement).value.trim() || 'merged_transcription';
+
 if (provider === 'local_server') {
   const localUrl = (document.getElementById('localServerUrl') as HTMLInputElement).value.trim();
   const localDiarization = (document.getElementById('localSpeakerDiarization') as HTMLInputElement).checked;
-  let localOutputPath = (document.getElementById('localOutputPath') as HTMLInputElement).value.trim();
-  if (!localOutputPath && this.state.selectedFile) {
-    localOutputPath = this.getParentFolder(this.state.selectedFile);
-  }
-  const localFileName = (document.getElementById('localOutputFileName') as HTMLInputElement).value.trim() || 'transcription';
 
-  // ... build request with provider: 'local_server', local_server_url: localUrl, speaker_diarization: localDiarization, output_path: localOutputPath, file_name: localFileName ...
+  // Build request with provider-specific + shared fields
+  // Gemini-specific fields use dummy defaults (ignored by backend for local_server)
+  const request = {
+    file_path: this.state.selectedFile,
+    provider: 'local_server',
+    local_server_url: localUrl,
+    speaker_diarization: localDiarization,
+    output_path: outputPath,
+    file_name: fileName,
+    // Gemini defaults (unused but required by FullPipelineRequest)
+    max_duration: 1800,
+    use_silence_detection: false,
+    model: '',
+    language: 'auto',
+    include_timestamps: false,
+    temperature: 0.0,
+    diarization_mode: 'universal',
+    output_format: 'txt',
+    timecode_format: 'hms',
+    include_extended_info: false,
+  };
+  // ... invoke with this request
 }
 ```
 
-The full request object for local server should use default/dummy values for Gemini-specific fields since they are ignored by the backend.
+For the Gemini path, add `provider: 'gemini_cloud'` to the existing request object and use the shared `outputPath`/`fileName` instead of reading them separately.
 
 **Step 11: Commit**
 
@@ -1433,28 +1544,142 @@ git commit -m "feat: adapt execution area and footer for Local Server stages"
 
 ---
 
-### Task 13: Handle file selection for Local Server output path
+### Task 13: Automated Rust tests
 
 **Files:**
-- Modify: `src/main.ts`
+- Create: `src-tauri/src/provider_tests.rs`
+- Modify: `src-tauri/src/provider.rs` (add `#[cfg(test)] mod provider_tests;` or inline)
 
-**Step 1: Sync output paths on file selection**
+These tests cover the spec requirements from `phase12-integration-spec.md:514-520`.
 
-In `handleFileSelected()`, also set the local output path:
+**Step 1: Write tests**
 
-```typescript
-if (parentFolder) {
-  (document.getElementById('localOutputPath') as HTMLInputElement).value = parentFolder;
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- Key separation ---
+
+    #[test]
+    fn provider_ids_have_distinct_keyring_accounts() {
+        let gemini = ProviderId::GeminiCloud.keyring_account();
+        let local = ProviderId::LocalServer.keyring_account();
+        assert_ne!(gemini, local);
+        assert_eq!(gemini, "gemini_api_key");
+        assert_eq!(local, "local_server_api_key");
+    }
+
+    // --- URL normalization ---
+
+    #[test]
+    fn local_client_normalizes_trailing_slash() {
+        let client = crate::local_server::LocalServerClient::new(
+            "http://127.0.0.1:3470/", "test_key"
+        );
+        // base_url stored without trailing slash
+        // We test indirectly via the health_check URL construction.
+        // Direct field access requires pub(crate) — adjust visibility if needed.
+        assert!(!client.base_url().ends_with('/'));
+    }
+
+    // --- Key validation ---
+
+    #[test]
+    fn gemini_key_validation_rejects_local_format() {
+        let storage = crate::security::encryption::SecureStorage::new();
+        // Local keys like "sl_abc12345_xxxx" should fail Gemini regex
+        assert!(!storage.validate_provider_key_format(
+            ProviderId::GeminiCloud,
+            "sl_abc12345_xxxxxxxxxxxxxxxxxxxxxxxx"
+        ));
+    }
+
+    #[test]
+    fn local_key_validation_accepts_sl_prefix() {
+        let storage = crate::security::encryption::SecureStorage::new();
+        assert!(storage.validate_provider_key_format(
+            ProviderId::LocalServer,
+            "sl_abc12345_xxxxxxxxxxxxxxxxxxxxxxxx"
+        ));
+    }
+
+    #[test]
+    fn local_key_validation_rejects_empty() {
+        let storage = crate::security::encryption::SecureStorage::new();
+        assert!(!storage.validate_provider_key_format(
+            ProviderId::LocalServer,
+            ""
+        ));
+        assert!(!storage.validate_provider_key_format(
+            ProviderId::LocalServer,
+            "   "
+        ));
+    }
+
+    // --- File name extension ---
+
+    #[test]
+    fn output_filename_no_double_extension() {
+        let known_extensions = ["txt", "srt", "md"];
+        let name = "report.txt";
+        let has_known_ext = name
+            .rsplit('.')
+            .next()
+            .map(|ext| known_extensions.contains(&ext))
+            .unwrap_or(false);
+        assert!(has_known_ext); // should NOT append .txt again
+
+        let name2 = "report";
+        let has_known_ext2 = name2
+            .rsplit('.')
+            .next()
+            .map(|ext| known_extensions.contains(&ext))
+            .unwrap_or(false);
+        assert!(!has_known_ext2); // should append .txt
+    }
+
+    // --- ProviderId serde ---
+
+    #[test]
+    fn provider_id_serializes_as_snake_case() {
+        let json = serde_json::to_string(&ProviderId::GeminiCloud).unwrap();
+        assert_eq!(json, "\"gemini_cloud\"");
+        let json = serde_json::to_string(&ProviderId::LocalServer).unwrap();
+        assert_eq!(json, "\"local_server\"");
+    }
+
+    #[test]
+    fn provider_id_deserializes_from_snake_case() {
+        let p: ProviderId = serde_json::from_str("\"local_server\"").unwrap();
+        assert_eq!(p, ProviderId::LocalServer);
+    }
 }
-const localFileNameInput = document.getElementById('localOutputFileName') as HTMLInputElement;
-localFileNameInput.value = nameNoExt;
 ```
 
-**Step 2: Commit**
+**Step 2: Add `base_url()` accessor to LocalServerClient**
+
+In `local_server.rs`, add a public accessor needed by the test:
+
+```rust
+impl LocalServerClient {
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+    // ... existing methods
+}
+```
+
+**Step 3: Run tests**
+
+Run: `cd src-tauri && cargo test`
+Expected: all tests pass.
+
+**Step 4: Commit**
 
 ```bash
-git add src/main.ts
-git commit -m "feat: sync local server output path on file selection"
+git add src-tauri/src/provider.rs src-tauri/src/provider_tests.rs src-tauri/src/local_server.rs
+git commit -m "test: add unit tests for provider key separation, URL normalization, validation"
 ```
 
 ---
@@ -1479,25 +1704,62 @@ git commit -m "feat: sync local server output path on file selection"
 1. Run `npm run tauri dev`
 2. Switch to Local Server tab
 3. Verify Gemini accordions disappear, local settings appear
-4. Enter server URL, save API key
-5. Verify Test Connection shows result
-6. Select a file
-7. Verify launch button enables
-8. If stenograf-locald is running, test full pipeline
+4. Enter server URL, save API key — verify key status indicator
+5. Verify Test Connection button disabled until key saved, then enabled
+6. Click Test Connection — verify persistent status message
+7. Change URL — verify status resets to "Not checked"
+8. Select a file — verify output path/filename auto-populated
+9. Verify launch button enables only when file + URL + saved key
+10. If stenograf-locald is running, test full pipeline end-to-end
 
 **Expected:** Local Server flow works end-to-end.
 
-### Task 16: Final commit — cleanup and verify
+**Frontend gating checks** (from spec `phase12-integration-spec.md:524-528`):
+- Switching to Local Server hides Gemini-only controls
+- `serverUrl` persists between sessions (check localStorage)
+- Local API key NOT in localStorage (verify with devtools)
+- Launch button disabled without URL + key in local mode
+- Test Connection shows meaningful result
+
+### Task 16: Final cleanup and verify
 
 **Steps:**
-1. Run `cd src-tauri && cargo test` — verify Rust tests pass
+1. Run `cd src-tauri && cargo test` — all tests pass
 2. Run `cd src-tauri && cargo clippy` — no warnings
 3. Verify no console errors in dev mode
+4. Switch between providers multiple times — settings preserved
+5. Restart app — provider choice and settings restored
 
 ```bash
 git add -A
 git commit -m "feat: complete Local Server provider integration (Phase 12)"
 ```
+
+---
+
+## Design decisions (resolved during review)
+
+### Stage ID model
+
+Backend emits provider-specific stage names (`uploading`, `transcribing`, `saving` for Local;
+`splitting`, `transcription`, `merging` for Gemini). Frontend maps all stage names to 3 physical
+exec-card slots using `setupExecutionArea()` which relabels titles/footer based on provider,
+and `mapStageToExecId()` which routes events.
+
+The mapping is:
+- `uploading` → exec card #1 (same slot as `splitting`)
+- `transcribing` → exec card #2 (same slot as `transcription`)
+- `saving` → exec card #3 (same slot as `merging`)
+
+This means the HTML has 3 fixed exec-cards and 3 fixed footer dots. Their labels change
+dynamically. The `PipelineStage` type is a union of both provider stage sets. The
+`setStageStatus()` method accepts the mapped ID (always one of `splitting | transcription | merging`
+as DOM IDs), while event data carries the provider-native stage name.
+
+### Output path/filename
+
+Shared between providers. Single set of DOM elements (`outputPath`, `outputFileName`).
+Extracted from Gemini's Export accordion into a shared "Сохранение" section visible for both.
 
 ---
 
@@ -1508,7 +1770,7 @@ git commit -m "feat: complete Local Server provider integration (Phase 12)"
 | 1 | Tasks 1-3 | Backend: types + secure storage |
 | 2 | Tasks 4-6 | Backend: HTTP client + pipeline |
 | 3 | Tasks 7-8 | Frontend: types + settings |
-| 4 | Tasks 9-13 | Frontend: UI components |
-| 5 | Tasks 14-16 | Integration testing |
+| 4 | Tasks 9-12 | Frontend: UI components |
+| 5 | Tasks 13-16 | Tests + integration testing |
 
 **Total: 16 tasks across 5 phases.**
