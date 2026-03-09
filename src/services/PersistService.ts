@@ -28,6 +28,13 @@ export interface PipelineSettings {
   useCache: boolean;
   autoCleanup: boolean;
   saveIntermediate: boolean;
+
+  // Provider selection
+  provider: 'gemini_cloud' | 'local_server';
+
+  // Local Server settings (used only when provider=local_server)
+  localServerUrl: string;
+  localSpeakerDiarization: boolean;
 }
 
 export const DEFAULT_SETTINGS: PipelineSettings = {
@@ -55,6 +62,10 @@ export const DEFAULT_SETTINGS: PipelineSettings = {
   useCache: true,
   autoCleanup: false,
   saveIntermediate: true,
+
+  provider: 'gemini_cloud',
+  localServerUrl: '',
+  localSpeakerDiarization: false,
 };
 
 export class PersistService {
@@ -90,7 +101,10 @@ export class PersistService {
 
   async getSettings(): Promise<PipelineSettings> {
     const stored = this.getStoredSettings();
-    if (!stored) return DEFAULT_SETTINGS;
+    if (!stored) return { ...DEFAULT_SETTINGS };
+
+    // Merge stored values on top of defaults — guarantees all fields exist
+    const merged: PipelineSettings = { ...DEFAULT_SETTINGS, ...stored };
 
     // Migrate deprecated model IDs
     const MODEL_MIGRATIONS: Record<string, string> = {
@@ -99,12 +113,13 @@ export class PersistService {
       'gemini-2.0-flash-lite': 'gemini-2.5-flash-lite',
       'gemini-1.5-flash': 'gemini-2.5-flash',
     };
-    if (stored.model && MODEL_MIGRATIONS[stored.model]) {
-      stored.model = MODEL_MIGRATIONS[stored.model];
-      this.saveSettings(stored);
+    if (merged.model && MODEL_MIGRATIONS[merged.model]) {
+      merged.model = MODEL_MIGRATIONS[merged.model];
     }
 
-    return stored;
+    // Persist the merged result so future loads don't re-merge
+    this.saveSettings(merged);
+    return merged;
   }
 
   async getSetting<K extends keyof PipelineSettings>(
@@ -289,6 +304,19 @@ export class PersistService {
 
     if (typeof settings.saveIntermediate === 'boolean') {
       validated.saveIntermediate = settings.saveIntermediate;
+    }
+
+    const validProviders = ['gemini_cloud', 'local_server'];
+    if (typeof settings.provider === 'string' && validProviders.includes(settings.provider)) {
+      validated.provider = settings.provider as 'gemini_cloud' | 'local_server';
+    }
+
+    if (typeof settings.localServerUrl === 'string') {
+      validated.localServerUrl = settings.localServerUrl;
+    }
+
+    if (typeof settings.localSpeakerDiarization === 'boolean') {
+      validated.localSpeakerDiarization = settings.localSpeakerDiarization;
     }
 
     return validated;
