@@ -3,6 +3,12 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
+use tokio_util::io::ReaderStream;
+
+/// Short timeout for lightweight requests (health, auth, polling).
+const SHORT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Timeout for downloading the result text.
+const RESULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------------
 // Response types
@@ -53,8 +59,8 @@ pub struct LocalServerClient {
 impl LocalServerClient {
     pub fn new(base_url: &str, api_key: &str) -> Self {
         let base_url = base_url.trim_end_matches('/').to_string();
+        // No client-level timeout — each method sets its own.
         let client = Client::builder()
-            .timeout(Duration::from_secs(600))
             .build()
             .expect("Failed to create HTTP client");
         Self {
@@ -77,6 +83,7 @@ impl LocalServerClient {
         let resp = self
             .client
             .get(&url)
+            .timeout(SHORT_TIMEOUT)
             .send()
             .await
             .map_err(|e| anyhow!("Health check request failed: {}", e))?;
@@ -103,6 +110,13 @@ impl LocalServerClient {
             ));
         }
 
+        if health.status != "ok" {
+            return Err(anyhow!(
+                "Server reports unhealthy status: \"{}\"",
+                health.status
+            ));
+        }
+
         Ok(health)
     }
 
@@ -115,6 +129,7 @@ impl LocalServerClient {
         let resp = self
             .client
             .get(&url)
+            .timeout(SHORT_TIMEOUT)
             .bearer_auth(&self.api_key)
             .send()
             .await
@@ -147,6 +162,8 @@ impl LocalServerClient {
 
     // -----------------------------------------------------------------------
     // POST /v1/jobs  (multipart: file + diarization)
+    // Streams the file from disk — no full materialisation in RAM.
+    // No per-request timeout: upload of large media files can take a while.
     // -----------------------------------------------------------------------
     pub async fn create_job(&self, file_path: &Path, diarization: bool) -> Result<JobResponse> {
         let url = format!("{}/v1/jobs", self.base_url);
@@ -157,11 +174,20 @@ impl LocalServerClient {
             .unwrap_or("upload")
             .to_string();
 
-        let file_bytes = tokio::fs::read(file_path)
+        let file = tokio::fs::File::open(file_path)
             .await
-            .map_err(|e| anyhow!("Failed to read file {}: {}", file_path.display(), e))?;
+            .map_err(|e| anyhow!("Failed to open file {}: {}", file_path.display(), e))?;
 
-        let file_part = reqwest::multipart::Part::bytes(file_bytes)
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|e| anyhow!("Failed to read file metadata: {}", e))?;
+        let file_len = metadata.len();
+
+        let stream = ReaderStream::new(file);
+        let body = reqwest::Body::wrap_stream(stream);
+
+        let file_part = reqwest::multipart::Part::stream_with_length(body, file_len)
             .file_name(file_name)
             .mime_str("application/octet-stream")
             .map_err(|e| anyhow!("Failed to set MIME type: {}", e))?;
@@ -203,6 +229,7 @@ impl LocalServerClient {
         let resp = self
             .client
             .get(&url)
+            .timeout(SHORT_TIMEOUT)
             .bearer_auth(&self.api_key)
             .send()
             .await
@@ -232,6 +259,7 @@ impl LocalServerClient {
         let resp = self
             .client
             .get(&url)
+            .timeout(RESULT_TIMEOUT)
             .bearer_auth(&self.api_key)
             .send()
             .await

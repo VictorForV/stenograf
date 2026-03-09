@@ -1423,9 +1423,18 @@ async fn run_local_server_pipeline(
 
     let mut consecutive_errors: u32 = 0;
     const MAX_CONSECUTIVE_ERRORS: u32 = 10;
+    const JOB_DEADLINE_SECS: u64 = 7200; // 2 hours
+    let polling_start = std::time::Instant::now();
 
     let _final_job = loop {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+
+        if polling_start.elapsed().as_secs() > JOB_DEADLINE_SECS {
+            return Err(format!(
+                "Transcription timed out after {} minutes. The job may still be running on the server.",
+                JOB_DEADLINE_SECS / 60
+            ));
+        }
 
         let status = match client.get_job_status(&job.id).await {
             Ok(s) => {
@@ -1483,19 +1492,14 @@ async fn run_local_server_pipeline(
         .await
         .map_err(|e| format!("Failed to get result: {}", e))?;
 
-    // Smart extension handling (match existing export logic)
+    // Local provider always produces plain text — force .txt extension
     let output_dir = std::path::Path::new(&request.output_path);
-    let known_extensions = ["txt", "srt", "md"];
-    let file_name = if request.file_name
-        .rsplit('.')
-        .next()
-        .map(|ext| known_extensions.contains(&ext))
-        .unwrap_or(false)
-    {
-        request.file_name.clone()
-    } else {
-        format!("{}.txt", request.file_name)
-    };
+    let base_name = request.file_name
+        .rsplit_once('.')
+        .filter(|(_, ext)| ["txt", "srt", "md"].contains(ext))
+        .map(|(stem, _)| stem)
+        .unwrap_or(&request.file_name);
+    let file_name = format!("{}.txt", base_name);
     let output_file = output_dir.join(&file_name);
 
     tokio::fs::write(&output_file, &result.text)

@@ -26,6 +26,7 @@ uuid = { version = "1.0", features = ["v4", "serde"] }
 lazy_static = "1.4"
 dirs = "5.0"
 futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io"] }
 
 # New dependencies for Gemini integration
 base64 = "0.21"

@@ -410,7 +410,7 @@ class App {
     if (tempVal !== 0) parts.push(`t=${tempVal.toFixed(1)}`);
     transcribeSummary.textContent = parts.join(', ');
 
-    // Export summary
+    // Export summary (Gemini accordion)
     const formatSelect = document.getElementById('mergeOutputFormat') as HTMLSelectElement;
     const formatLabel = '.' + formatSelect.value;
     const tcSelect = document.getElementById('mergeTimecodeFormat') as HTMLSelectElement;
@@ -418,6 +418,15 @@ class App {
     const tcShort = tcLabel.split(' ')[0] || tcLabel;
     const exportSummary = document.getElementById('exportSummary')!;
     exportSummary.textContent = `${formatLabel}, ${tcShort}`;
+
+    // Output summary (shared accordion)
+    const outputPath = (document.getElementById('outputPath') as HTMLInputElement).value;
+    const outputFileName = (document.getElementById('outputFileName') as HTMLInputElement).value || 'merged_transcription';
+    const outputSummary = document.getElementById('outputSummary');
+    if (outputSummary) {
+      const pathLabel = outputPath ? outputPath.split(/[\\/]/).pop() || outputPath : 'не задан';
+      outputSummary.textContent = `${outputFileName} → ${pathLabel}`;
+    }
   }
 
   private getModelShortLabel(modelId: string): string {
@@ -1475,6 +1484,8 @@ class App {
       if (selected && typeof selected === 'string') {
         this.state.lastOutputPath = selected;
         (document.getElementById('outputPath') as HTMLInputElement).value = selected;
+        this.updateAccordionSummaries();
+        this.saveCurrentSettings();
       }
     } catch (error) {
       console.error('Folder selection error:', error);
