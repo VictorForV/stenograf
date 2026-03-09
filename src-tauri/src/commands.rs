@@ -811,6 +811,12 @@ pub struct PreviewMergedResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FullPipelineRequest {
     pub file_path: String,
+    // Provider selection
+    #[serde(default = "default_provider")]
+    pub provider: ProviderId,
+    #[serde(default)]
+    pub local_server_url: Option<String>,
+    // Existing fields
     pub max_duration: u64,
     pub use_silence_detection: bool,
     pub model: String,
@@ -824,6 +830,10 @@ pub struct FullPipelineRequest {
     pub include_extended_info: bool,
     pub output_path: String,
     pub file_name: String,
+}
+
+fn default_provider() -> ProviderId {
+    ProviderId::GeminiCloud
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1371,12 +1381,157 @@ pub async fn restore_pipeline_state(
     })
 }
 
+async fn run_local_server_pipeline(
+    window: &Window,
+    request: &FullPipelineRequest,
+) -> Result<FullPipelineResponse, String> {
+    let server_url = request.local_server_url.as_deref()
+        .ok_or("Local Server URL is required")?;
+
+    let storage = SecureStorage::new();
+    let api_key = storage
+        .retrieve_provider_key(ProviderId::LocalServer)
+        .await
+        .map_err(|e| format!("No Local Server API key: {}", e))?;
+
+    let client = LocalServerClient::new(server_url, &api_key);
+    let file_path = std::path::Path::new(&request.file_path);
+
+    // Stage 1: Uploading
+    let _ = window.emit("pipeline-stage", serde_json::json!({
+        "stage": "uploading",
+        "status": "started",
+        "message": "Uploading file to server..."
+    }));
+
+    let job = client.create_job(file_path, request.speaker_diarization)
+        .await
+        .map_err(|e| format!("Failed to create job: {}", e))?;
+
+    let _ = window.emit("pipeline-stage", serde_json::json!({
+        "stage": "uploading",
+        "status": "completed",
+        "message": "File uploaded"
+    }));
+
+    // Stage 2: Transcribing (polling with retry on network errors)
+    let _ = window.emit("pipeline-stage", serde_json::json!({
+        "stage": "transcribing",
+        "status": "started",
+        "message": "Transcription in progress..."
+    }));
+
+    let mut consecutive_errors: u32 = 0;
+    const MAX_CONSECUTIVE_ERRORS: u32 = 10;
+
+    let _final_job = loop {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+
+        let status = match client.get_job_status(&job.id).await {
+            Ok(s) => {
+                consecutive_errors = 0;
+                s
+            }
+            Err(e) => {
+                consecutive_errors += 1;
+                log::warn!("Polling error ({}/{}): {}", consecutive_errors, MAX_CONSECUTIVE_ERRORS, e);
+                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
+                    return Err(format!("Lost connection to server after {} retries: {}", MAX_CONSECUTIVE_ERRORS, e));
+                }
+                let _ = window.emit("processing-progress", serde_json::json!({
+                    "progress": -1,
+                    "message": format!("Connection issue, retrying ({}/{})...", consecutive_errors, MAX_CONSECUTIVE_ERRORS)
+                }));
+                continue;
+            }
+        };
+
+        if let Some(progress) = status.progress {
+            let _ = window.emit("processing-progress", serde_json::json!({
+                "progress": (progress * 100.0) as u32,
+                "message": format!("Transcription: {:.0}%", progress * 100.0)
+            }));
+        }
+
+        match status.status.as_str() {
+            "completed" => break status,
+            "failed" => {
+                let msg = status.error_message.unwrap_or_else(|| "Unknown error".to_string());
+                return Err(format!("Transcription failed: {}", msg));
+            }
+            "cancelled" => {
+                return Err("Transcription was cancelled".to_string());
+            }
+            _ => continue,
+        }
+    };
+
+    let _ = window.emit("pipeline-stage", serde_json::json!({
+        "stage": "transcribing",
+        "status": "completed",
+        "message": "Transcription complete"
+    }));
+
+    // Stage 3: Saving
+    let _ = window.emit("pipeline-stage", serde_json::json!({
+        "stage": "saving",
+        "status": "started",
+        "message": "Saving result..."
+    }));
+
+    let result = client.get_job_result(&job.id)
+        .await
+        .map_err(|e| format!("Failed to get result: {}", e))?;
+
+    // Smart extension handling (match existing export logic)
+    let output_dir = std::path::Path::new(&request.output_path);
+    let known_extensions = ["txt", "srt", "md"];
+    let file_name = if request.file_name
+        .rsplit('.')
+        .next()
+        .map(|ext| known_extensions.contains(&ext))
+        .unwrap_or(false)
+    {
+        request.file_name.clone()
+    } else {
+        format!("{}.txt", request.file_name)
+    };
+    let output_file = output_dir.join(&file_name);
+
+    tokio::fs::write(&output_file, &result.text)
+        .await
+        .map_err(|e| format!("Failed to write output: {}", e))?;
+
+    let final_output = output_file.to_string_lossy().to_string();
+
+    let _ = window.emit("pipeline-stage", serde_json::json!({
+        "stage": "saving",
+        "status": "completed",
+        "message": format!("Saved to {}", file_name)
+    }));
+
+    Ok(FullPipelineResponse {
+        success: true,
+        segments: vec![],
+        transcriptions: vec![],
+        final_output,
+        message: "Local transcription complete".to_string(),
+        usage_summary: None,
+    })
+}
+
 #[tauri::command]
 pub async fn run_full_transcription_pipeline(
     window: Window,
     request: FullPipelineRequest,
 ) -> Result<FullPipelineResponse, String> {
     println!("Starting full transcription pipeline for: {}", request.file_path);
+
+    // Provider dispatch
+    if request.provider == ProviderId::LocalServer {
+        return run_local_server_pipeline(&window, &request).await;
+    }
+    // Existing Gemini flow continues below
 
     // Emit step 1: File analysis
     let _ = window.emit(
