@@ -100,6 +100,52 @@ impl SecureStorage {
     pub async fn get_service_name(&self) -> &str {
         &self.service_name
     }
+
+    // --- Provider-aware API key management ---
+
+    pub async fn store_provider_key(&self, provider: crate::provider::ProviderId, key: &str) -> Result<()> {
+        let account = provider.keyring_account();
+        let entry = Entry::new(&self.service_name, account)
+            .map_err(|e| anyhow!("Failed to create keyring entry for {}: {}", account, e))?;
+        entry
+            .set_password(key)
+            .map_err(|e| anyhow!("Failed to store key for {}: {}", account, e))?;
+        Ok(())
+    }
+
+    pub async fn retrieve_provider_key(&self, provider: crate::provider::ProviderId) -> Result<String> {
+        let account = provider.keyring_account();
+        let entry = Entry::new(&self.service_name, account)
+            .map_err(|e| anyhow!("Failed to create keyring entry for {}: {}", account, e))?;
+        entry
+            .get_password()
+            .map_err(|e| anyhow!("Failed to retrieve key for {}: {}", account, e))
+    }
+
+    pub async fn delete_provider_key(&self, provider: crate::provider::ProviderId) -> Result<()> {
+        let account = provider.keyring_account();
+        let entry = Entry::new(&self.service_name, account)
+            .map_err(|e| anyhow!("Failed to create keyring entry for {}: {}", account, e))?;
+        match entry.delete_password() {
+            Ok(()) => Ok(()),
+            Err(keyring::Error::NoEntry) => Ok(()), // Already gone — not an error
+            Err(e) => Err(anyhow!("Failed to delete key for {}: {}", account, e)),
+        }
+    }
+
+    pub async fn has_provider_key(&self, provider: crate::provider::ProviderId) -> bool {
+        self.retrieve_provider_key(provider).await.is_ok()
+    }
+
+    pub fn validate_provider_key_format(&self, provider: crate::provider::ProviderId, key: &str) -> bool {
+        match provider {
+            crate::provider::ProviderId::GeminiCloud => self.validate_key_format(key),
+            crate::provider::ProviderId::LocalServer => {
+                // Local server keys: non-empty, optionally starts with "sl_"
+                !key.trim().is_empty()
+            }
+        }
+    }
 }
 
 impl Default for SecureStorage {
