@@ -9,13 +9,14 @@ import type {
   SegmentInfo,
   TranscriptionResult,
   FullPipelineResponse,
+  ProviderHealth,
 } from './types';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-type PipelineStage = 'splitting' | 'transcription' | 'merging';
+type PipelineStage = 'splitting' | 'transcription' | 'merging' | 'uploading' | 'transcribing' | 'saving';
 type StageStatus = 'pending' | 'started' | 'completed' | 'error';
 
 interface PipelineStageEvent {
@@ -44,11 +45,13 @@ interface AppState {
   selectedFile: string | null;
   lastOutputPath: string | null;
   isPipelineRunning: boolean;
+  provider: 'gemini_cloud' | 'local_server';
   stages: Record<PipelineStage, StageStatus>;
   segments: SegmentInfo[];
   transcriptions: TranscriptionResult[];
   segmentStatuses: SegmentStatus[];
-  hasStoredApiKey: boolean;
+  hasStoredGeminiKey: boolean;
+  hasStoredLocalKey: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -109,15 +112,20 @@ class App {
     selectedFile: null,
     lastOutputPath: null,
     isPipelineRunning: false,
+    provider: 'gemini_cloud',
     stages: {
       splitting: 'pending',
       transcription: 'pending',
       merging: 'pending',
+      uploading: 'pending',
+      transcribing: 'pending',
+      saving: 'pending',
     },
     segments: [],
     transcriptions: [],
     segmentStatuses: [],
-    hasStoredApiKey: false,
+    hasStoredGeminiKey: false,
+    hasStoredLocalKey: false,
   };
 
   constructor(
@@ -140,7 +148,8 @@ class App {
     this.bindAccordion();
     this.bindSettingsWatchers();
     this.bindLaunchBlock();
-    await this.checkApiKey();
+    this.bindProviderSelector();
+    await this.checkProviderKeys();
     await this.listenForEvents();
     this.updateAccordionSummaries();
     this.updateLaunchButton();
@@ -269,15 +278,20 @@ class App {
       selectedFile: null,
       lastOutputPath: null,
       isPipelineRunning: false,
+      provider: this.state.provider,
       stages: {
         splitting: 'pending',
         transcription: 'pending',
         merging: 'pending',
+        uploading: 'pending',
+        transcribing: 'pending',
+        saving: 'pending',
       },
       segments: [],
       transcriptions: [],
       segmentStatuses: [],
-      hasStoredApiKey: this.state.hasStoredApiKey,
+      hasStoredGeminiKey: this.state.hasStoredGeminiKey,
+      hasStoredLocalKey: this.state.hasStoredLocalKey,
     };
 
     // Reset file block
@@ -574,6 +588,16 @@ class App {
       s.timecodeFormat;
     (document.getElementById('includeExtendedInfo') as HTMLInputElement).checked =
       s.includeExtendedInfo;
+
+    // Restore provider
+    const provider = await this.persist.getSetting('provider');
+    this.switchProvider(provider);
+
+    // Restore local server settings
+    (document.getElementById('localServerUrl') as HTMLInputElement).value =
+      await this.persist.getSetting('localServerUrl');
+    (document.getElementById('localSpeakerDiarization') as HTMLInputElement).checked =
+      await this.persist.getSetting('localSpeakerDiarization');
   }
 
   private saveCurrentSettings(): void {
@@ -627,84 +651,189 @@ class App {
   // ---- Launch Block -----------------------------------------------------
 
   private bindLaunchBlock(): void {
-    const runBtn = document.getElementById('runPipelineBtn') as HTMLButtonElement;
-    const saveKeyBtn = document.getElementById('saveApiKeyBtn') as HTMLButtonElement;
-    const removeKeyBtn = document.getElementById('removeApiKeyBtn') as HTMLButtonElement;
+    document.getElementById('runPipelineBtn')!.addEventListener('click', () => this.runPipeline());
 
-    runBtn.addEventListener('click', () => this.runPipeline());
-    saveKeyBtn.addEventListener('click', () => this.saveApiKey());
-    removeKeyBtn.addEventListener('click', () => this.removeApiKey());
+    // Gemini key buttons
+    document.getElementById('saveGeminiKeyBtn')!.addEventListener('click', () => this.saveProviderKey('gemini_cloud'));
+    document.getElementById('removeGeminiKeyBtn')!.addEventListener('click', () => this.removeProviderKey('gemini_cloud'));
 
-    // Also re-check launch button when API key input changes
-    const apiInput = document.getElementById('apiKeyInput') as HTMLInputElement;
-    apiInput.addEventListener('input', () => this.updateLaunchButton());
+    // Local key buttons
+    document.getElementById('saveLocalKeyBtn')!.addEventListener('click', () => this.saveProviderKey('local_server'));
+    document.getElementById('removeLocalKeyBtn')!.addEventListener('click', () => this.removeProviderKey('local_server'));
+
+    // Test connection
+    document.getElementById('testConnectionBtn')!.addEventListener('click', () => this.testConnection());
+
+    // Local server URL changes
+    document.getElementById('localServerUrl')!.addEventListener('input', () => {
+      this.resetConnectionStatus();
+      this.persist.updateSetting('localServerUrl',
+        (document.getElementById('localServerUrl') as HTMLInputElement).value.trim(), 500);
+      this.updateLaunchButton();
+    });
+
+    // Local diarization
+    document.getElementById('localSpeakerDiarization')!.addEventListener('change', () => {
+      this.persist.updateSetting('localSpeakerDiarization',
+        (document.getElementById('localSpeakerDiarization') as HTMLInputElement).checked);
+    });
   }
 
-  private async checkApiKey(): Promise<void> {
+  private async checkProviderKeys(): Promise<void> {
     try {
-      const status = await this.invoke<{ stored: boolean; valid: boolean }>(
-        'get_api_key_status',
+      const gemini = await this.invoke<{ stored: boolean; valid: boolean }>(
+        'get_provider_api_key_status', { provider: 'gemini_cloud' }
       );
-      this.state.hasStoredApiKey = status.stored;
-      if (status.stored) {
-        this.showApiKeyStatus('API ключ сохранён', 'success');
+      this.state.hasStoredGeminiKey = gemini.stored;
+      if (gemini.stored) {
+        this.showKeyStatus('geminiKeyStatus', 'API ключ сохранён', 'success');
       }
-    } catch (_e) {
-      // Key not stored or command unavailable
-    }
+    } catch (_) {}
+
+    try {
+      const local = await this.invoke<{ stored: boolean; valid: boolean }>(
+        'get_provider_api_key_status', { provider: 'local_server' }
+      );
+      this.state.hasStoredLocalKey = local.stored;
+      if (local.stored) {
+        this.showKeyStatus('localKeyStatus', 'Ключ сохранён', 'success');
+      }
+      this.updateTestConnectionButton();
+    } catch (_) {}
+
     this.updateLaunchButton();
   }
 
-  private async saveApiKey(): Promise<void> {
-    const input = document.getElementById('apiKeyInput') as HTMLInputElement;
+  private async saveProviderKey(provider: 'gemini_cloud' | 'local_server'): Promise<void> {
+    const inputId = provider === 'gemini_cloud' ? 'geminiApiKeyInput' : 'localApiKeyInput';
+    const statusId = provider === 'gemini_cloud' ? 'geminiKeyStatus' : 'localKeyStatus';
+    const input = document.getElementById(inputId) as HTMLInputElement;
     const key = input.value.trim();
+
     if (!key) {
-      this.showApiKeyStatus('Введите API ключ', 'warning');
+      this.showKeyStatus(statusId, 'Введите API ключ', 'warning');
       return;
     }
+
     try {
-      await this.invoke('save_api_key', { apiKey: key });
-      this.state.hasStoredApiKey = true;
-      this.showApiKeyStatus('API ключ сохранён', 'success');
+      await this.invoke('save_provider_api_key', { provider, apiKey: key });
+      input.value = '';
+      if (provider === 'gemini_cloud') {
+        this.state.hasStoredGeminiKey = true;
+      } else {
+        this.state.hasStoredLocalKey = true;
+        this.updateTestConnectionButton();
+        this.resetConnectionStatus();
+      }
+      this.showKeyStatus(statusId, 'Ключ сохранён', 'success');
       this.updateLaunchButton();
     } catch (error) {
-      this.showApiKeyStatus('Ошибка сохранения: ' + error, 'error');
+      this.showKeyStatus(statusId, 'Ошибка: ' + error, 'error');
     }
   }
 
-  private async removeApiKey(): Promise<void> {
+  private async removeProviderKey(provider: 'gemini_cloud' | 'local_server'): Promise<void> {
+    const statusId = provider === 'gemini_cloud' ? 'geminiKeyStatus' : 'localKeyStatus';
     try {
-      await this.invoke('remove_api_key');
-      (document.getElementById('apiKeyInput') as HTMLInputElement).value = '';
-      this.state.hasStoredApiKey = false;
-      this.showApiKeyStatus('API ключ удалён', 'warning');
+      await this.invoke('remove_provider_api_key', { provider });
+      if (provider === 'gemini_cloud') {
+        this.state.hasStoredGeminiKey = false;
+      } else {
+        this.state.hasStoredLocalKey = false;
+        this.updateTestConnectionButton();
+        this.resetConnectionStatus();
+      }
+      this.showKeyStatus(statusId, 'Ключ удалён', 'warning');
       this.updateLaunchButton();
     } catch (error) {
-      this.showApiKeyStatus('Ошибка удаления: ' + error, 'error');
+      this.showKeyStatus(statusId, 'Ошибка: ' + error, 'error');
     }
   }
 
-  private apiKeyStatusTimer: ReturnType<typeof setTimeout> | null = null;
-
-  private showApiKeyStatus(message: string, variant: 'success' | 'warning' | 'error'): void {
-    const el = document.getElementById('apiKeyStatus')!;
+  private showKeyStatus(elementId: string, message: string, variant: 'success' | 'warning' | 'error'): void {
+    const el = document.getElementById(elementId)!;
     el.className = `status status-${variant}`;
     el.textContent = message;
     el.style.display = 'flex';
 
-    if (this.apiKeyStatusTimer) clearTimeout(this.apiKeyStatusTimer);
-    this.apiKeyStatusTimer = setTimeout(() => {
-      el.style.display = 'none';
-      this.apiKeyStatusTimer = null;
-    }, 4000);
+    if (variant !== 'error') {
+      setTimeout(() => { el.style.display = 'none'; }, 4000);
+    }
+  }
+
+  // ---- Test Connection --------------------------------------------------
+
+  private async testConnection(): Promise<void> {
+    const url = (document.getElementById('localServerUrl') as HTMLInputElement).value.trim();
+    const statusEl = document.getElementById('connectionStatus')!;
+
+    statusEl.className = 'connection-status status-idle';
+    statusEl.textContent = 'Проверка...';
+
+    try {
+      const result = await this.invoke<ProviderHealth>('test_provider_connection', {
+        provider: 'local_server',
+        serverUrl: url || null,
+      });
+      statusEl.className = `connection-status status-${result.ok ? 'success' : 'error'}`;
+      statusEl.textContent = result.message;
+    } catch (error) {
+      statusEl.className = 'connection-status status-error';
+      statusEl.textContent = String(error);
+    }
+  }
+
+  private resetConnectionStatus(): void {
+    const el = document.getElementById('connectionStatus')!;
+    el.className = 'connection-status status-idle';
+    el.textContent = 'Не проверено';
+  }
+
+  private updateTestConnectionButton(): void {
+    const btn = document.getElementById('testConnectionBtn') as HTMLButtonElement;
+    btn.disabled = !this.state.hasStoredLocalKey;
+  }
+
+  // ---- Provider Selector ------------------------------------------------
+
+  private bindProviderSelector(): void {
+    document.querySelectorAll('#providerSelector .segmented-control__btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const provider = (btn as HTMLElement).dataset.provider as 'gemini_cloud' | 'local_server';
+        this.switchProvider(provider);
+      });
+    });
+  }
+
+  private switchProvider(provider: 'gemini_cloud' | 'local_server'): void {
+    this.state.provider = provider;
+    this.persist.updateSetting('provider', provider);
+
+    document.querySelectorAll('#providerSelector .segmented-control__btn').forEach((btn) => {
+      btn.classList.toggle('active', (btn as HTMLElement).dataset.provider === provider);
+    });
+
+    document.getElementById('geminiSettings')!.style.display = provider === 'gemini_cloud' ? 'block' : 'none';
+    document.getElementById('localSettings')!.style.display = provider === 'local_server' ? 'flex' : 'none';
+
+    const hint = document.getElementById('launchHint')!;
+    hint.textContent = provider === 'gemini_cloud'
+      ? 'Деление, расшифровка и объединение в один клик'
+      : 'Отправка на сервер и расшифровка';
+
+    this.updateLaunchButton();
   }
 
   private updateLaunchButton(): void {
     const btn = document.getElementById('runPipelineBtn') as HTMLButtonElement;
     const hasFile = !!this.state.selectedFile;
-    const apiInput = document.getElementById('apiKeyInput') as HTMLInputElement;
-    const hasKey = apiInput.value.trim().length > 0 || this.state.hasStoredApiKey;
-    btn.disabled = !hasFile || !hasKey || this.state.isPipelineRunning;
+
+    if (this.state.provider === 'gemini_cloud') {
+      btn.disabled = !hasFile || !this.state.hasStoredGeminiKey || this.state.isPipelineRunning;
+    } else {
+      const url = (document.getElementById('localServerUrl') as HTMLInputElement).value.trim();
+      btn.disabled = !hasFile || !url || !this.state.hasStoredLocalKey || this.state.isPipelineRunning;
+    }
   }
 
   // ---- Pipeline ---------------------------------------------------------
@@ -716,48 +845,11 @@ class App {
     btn.disabled = true;
     this.state.isPipelineRunning = true;
 
-    // Collect settings from DOM
-    const maxDuration = parseInt(
-      (document.getElementById('maxDuration') as HTMLInputElement).value,
-    ) || 30;
-    const useSilenceDetection = (document.getElementById('silenceDetection') as HTMLInputElement)
-      .checked;
-    const modelSelectEl = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
-    const customModelInputEl = document.getElementById('customModelInput') as HTMLInputElement;
-    const model = modelSelectEl.value === 'custom' ? customModelInputEl.value.trim() : modelSelectEl.value;
+    const provider = this.state.provider;
 
-    if (!model) {
-      btn.disabled = false;
-      this.state.isPipelineRunning = false;
-      alert('Введите ID модели в поле Custom model');
-      return;
-    }
-
-    const langSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
-    const langInput = document.getElementById('transcribeLanguageInput') as HTMLInputElement;
-    const language =
-      langSelect.value === 'custom'
-        ? langInput.value.trim() || 'auto'
-        : langSelect.value;
-
-    const includeTimestamps = (document.getElementById('includeTimestamps') as HTMLInputElement)
-      .checked;
-    const speakerDiarization = (document.getElementById('speakerDiarization') as HTMLInputElement)
-      .checked;
-    const temperature = Math.round(
-      Math.max(0, Math.min(2, parseFloat(
-        (document.getElementById('temperatureInput') as HTMLInputElement).value.replace(',', '.')
-      ) || 0.0)) * 10
-    ) / 10;
-    const diarizationMode = (document.getElementById('diarizationModeSelect') as HTMLSelectElement).value;
-    const outputFormat = (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value;
-    const timecodeFormat = (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement)
-      .value;
-    const includeExtendedInfo = (document.getElementById('includeExtendedInfo') as HTMLInputElement)
-      .checked;
-
+    // Shared output fields
     let outputPath = (document.getElementById('outputPath') as HTMLInputElement).value.trim();
-    if (!outputPath) {
+    if (!outputPath && this.state.selectedFile) {
       outputPath = this.getParentFolder(this.state.selectedFile);
       (document.getElementById('outputPath') as HTMLInputElement).value = outputPath;
       this.state.lastOutputPath = outputPath;
@@ -771,6 +863,9 @@ class App {
       splitting: 'pending',
       transcription: 'pending',
       merging: 'pending',
+      uploading: 'pending',
+      transcribing: 'pending',
+      saving: 'pending',
     };
     this.state.segmentStatuses = [];
 
@@ -813,12 +908,105 @@ class App {
       document.getElementById(id)!.classList.remove('filled');
     });
 
+    // --- Local Server path ---
+    if (provider === 'local_server') {
+      const localUrl = (document.getElementById('localServerUrl') as HTMLInputElement).value.trim();
+      const localDiarization = (document.getElementById('localSpeakerDiarization') as HTMLInputElement).checked;
+
+      try {
+        const result = await this.invoke<FullPipelineResponse>('run_full_transcription_pipeline', {
+          request: {
+            file_path: this.state.selectedFile,
+            provider: 'local_server',
+            local_server_url: localUrl,
+            speaker_diarization: localDiarization,
+            output_path: outputPath,
+            file_name: fileName,
+            max_duration: 1800,
+            use_silence_detection: false,
+            model: '',
+            language: 'auto',
+            include_timestamps: false,
+            temperature: 0.0,
+            diarization_mode: 'universal',
+            output_format: 'txt',
+            timecode_format: 'hms',
+            include_extended_info: false,
+          },
+        });
+        this.onPipelineComplete(result);
+      } catch (error) {
+        console.error('Pipeline error:', error);
+        this.state.isPipelineRunning = false;
+        btn.disabled = false;
+        this.updateLaunchButton();
+
+        const activeStage = (Object.entries(this.state.stages) as [PipelineStage, StageStatus][])
+          .find(([, s]) => s === 'started');
+        if (activeStage) {
+          this.setStageStatus(activeStage[0], 'error');
+        }
+
+        const errorMsg = error instanceof Error ? error.message : String(error);
+        const mergeResults = document.getElementById('mergeResults')!;
+        mergeResults.style.display = 'block';
+        clearChildren(mergeResults);
+        const errDiv = document.createElement('div');
+        errDiv.className = 'status status-error';
+        errDiv.textContent = 'Ошибка: ' + errorMsg;
+        mergeResults.appendChild(errDiv);
+      }
+      return; // Don't fall through to Gemini path
+    }
+
+    // --- Gemini Cloud path ---
+    // Collect Gemini-specific settings from DOM
+    const maxDuration = parseInt(
+      (document.getElementById('maxDuration') as HTMLInputElement).value,
+    ) || 30;
+    const useSilenceDetection = (document.getElementById('silenceDetection') as HTMLInputElement)
+      .checked;
+    const modelSelectEl = document.getElementById('transcribeModelSelect') as HTMLSelectElement;
+    const customModelInputEl = document.getElementById('customModelInput') as HTMLInputElement;
+    const model = modelSelectEl.value === 'custom' ? customModelInputEl.value.trim() : modelSelectEl.value;
+
+    if (!model) {
+      btn.disabled = false;
+      this.state.isPipelineRunning = false;
+      alert('Введите ID модели в поле Custom model');
+      return;
+    }
+
+    const langSelect = document.getElementById('transcribeLanguageSelect') as HTMLSelectElement;
+    const langInput = document.getElementById('transcribeLanguageInput') as HTMLInputElement;
+    const language =
+      langSelect.value === 'custom'
+        ? langInput.value.trim() || 'auto'
+        : langSelect.value;
+
+    const includeTimestamps = (document.getElementById('includeTimestamps') as HTMLInputElement)
+      .checked;
+    const speakerDiarization = (document.getElementById('speakerDiarization') as HTMLInputElement)
+      .checked;
+    const temperature = Math.round(
+      Math.max(0, Math.min(2, parseFloat(
+        (document.getElementById('temperatureInput') as HTMLInputElement).value.replace(',', '.')
+      ) || 0.0)) * 10
+    ) / 10;
+    const diarizationMode = (document.getElementById('diarizationModeSelect') as HTMLSelectElement).value;
+    const outputFormat = (document.getElementById('mergeOutputFormat') as HTMLSelectElement).value;
+    const timecodeFormat = (document.getElementById('mergeTimecodeFormat') as HTMLSelectElement)
+      .value;
+    const includeExtendedInfo = (document.getElementById('includeExtendedInfo') as HTMLInputElement)
+      .checked;
+
     try {
       const result = await this.invoke<FullPipelineResponse>(
         'run_full_transcription_pipeline',
         {
           request: {
             file_path: this.state.selectedFile,
+            provider: 'gemini_cloud',
             max_duration: maxDuration * 60,
             use_silence_detection: useSilenceDetection,
             model,
@@ -1070,27 +1258,35 @@ class App {
   private setStageStatus(stage: PipelineStage, status: StageStatus): void {
     this.state.stages[stage] = status;
 
-    // Fill progress bar to 100% when stage completes
-    if (status === 'completed' || status === 'error') {
-      const fillMap: Record<PipelineStage, string> = {
-        splitting: 'splitProgressFill',
-        transcription: 'transcribeProgressFill',
-        merging: 'mergeProgressFill',
-      };
-      (document.getElementById(fillMap[stage]) as HTMLElement).style.width = '100%';
-    }
-
-    // Update exec card
-    const cardMap: Record<PipelineStage, string> = {
+    // Maps for Gemini Cloud stages (local stages handled in Task 12)
+    const fillMap: Partial<Record<PipelineStage, string>> = {
+      splitting: 'splitProgressFill',
+      transcription: 'transcribeProgressFill',
+      merging: 'mergeProgressFill',
+    };
+    const cardMap: Partial<Record<PipelineStage, string>> = {
       splitting: 'execSplitting',
       transcription: 'execTranscription',
       merging: 'execMerging',
     };
-    const card = document.getElementById(cardMap[stage])!;
-    card.classList.remove('exec-active', 'exec-completed', 'exec-error');
-    if (status === 'started') card.classList.add('exec-active');
-    else if (status === 'completed') card.classList.add('exec-completed');
-    else if (status === 'error') card.classList.add('exec-error');
+
+    // Fill progress bar to 100% when stage completes
+    if (status === 'completed' || status === 'error') {
+      const fillId = fillMap[stage];
+      if (fillId) {
+        (document.getElementById(fillId) as HTMLElement).style.width = '100%';
+      }
+    }
+
+    // Update exec card
+    const cardId = cardMap[stage];
+    if (cardId) {
+      const card = document.getElementById(cardId)!;
+      card.classList.remove('exec-active', 'exec-completed', 'exec-error');
+      if (status === 'started') card.classList.add('exec-active');
+      else if (status === 'completed') card.classList.add('exec-completed');
+      else if (status === 'error') card.classList.add('exec-error');
+    }
 
     // Update footer
     this.updateFooter(stage, status);
@@ -1192,13 +1388,16 @@ class App {
   }
 
   private updateFooter(stage: PipelineStage, status: StageStatus): void {
-    const footerMap: Record<PipelineStage, string> = {
+    const footerMap: Partial<Record<PipelineStage, string>> = {
       splitting: 'footerSplitting',
       transcription: 'footerTranscription',
       merging: 'footerMerging',
     };
 
-    const stageEl = document.getElementById(footerMap[stage])!;
+    const footerId = footerMap[stage];
+    if (!footerId) return; // Local stages handled in Task 12
+
+    const stageEl = document.getElementById(footerId)!;
     stageEl.classList.remove('stage-active', 'stage-completed', 'stage-error');
 
     if (status === 'started') {
