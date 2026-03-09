@@ -11,6 +11,7 @@ mod merger;
 // New modules for Gemini integration
 mod gemini;
 mod pipeline;
+mod provider;
 mod security;
 mod storage;
 
