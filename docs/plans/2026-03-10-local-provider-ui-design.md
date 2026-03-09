@@ -39,13 +39,21 @@
 ### Подключение
 
 - **URL сервера** — текстовое поле, placeholder `http://127.0.0.1:3470`
-- **Кнопка "Проверить"** — запускает test connection (`GET /healthz` + `GET /v1/auth/me`)
 - **API-ключ** — password input, placeholder `sl_...`
 - **Кнопки "Сохранить" / "Удалить"** — для API-ключа
-- **Inline статус** — результат проверки, исчезает через ~4 сек. Примеры:
+- **Кнопка "Проверить"** — запускает test connection (`GET /healthz` + `GET /v1/auth/me`). Disabled пока ключ не сохранён.
+- **Статус подключения** — persistent inline-блок. Не исчезает автоматически. Сбрасывается только при изменении URL, ключа или новом тесте. Примеры:
   - Успех: "Подключено: stenograf-locald v0.1.0"
   - Ошибка сервера: "Сервер недоступен"
   - Ошибка auth: "Неверный API-ключ (401)"
+
+### Источник истины для API-ключа
+
+Запуск pipeline и Test Connection работают **только с сохранённым ключом** из secure storage. Текст в поле ввода — это промежуточное значение для кнопки "Сохранить", он не используется напрямую для auth-запросов.
+
+Кнопка "Проверить" и кнопка "Запустить" disabled, пока ключ не сохранён в keyring. После сохранения отображается индикатор "Ключ сохранён".
+
+Это же правило применяется к Gemini-ключу (исправление текущего поведения, где несохранённый текст в поле активировал кнопку запуска).
 
 ### Настройки расшифровки
 
@@ -79,8 +87,8 @@ API-ключ и URL переехали в карточку "Настройки".
 
 Кнопка disabled если:
 
-- **Gemini:** нет файла или нет API-ключа
-- **Local Server:** нет файла, или нет URL сервера, или нет API-ключа
+- **Gemini:** нет файла или нет сохранённого API-ключа в keyring
+- **Local Server:** нет файла, или нет URL сервера, или нет сохранённого API-ключа в keyring
 
 ## Execution Area
 
@@ -92,13 +100,25 @@ API-ключ и URL переехали в карточку "Настройки".
 
 ### Local Server
 
-Три стадии (переименованные для консистентности):
+Три стадии с отдельными stage IDs (не relabel существующих):
 
-1. **Отправка файла** — прогресс загрузки multipart на сервер
-2. **Расшифровка** — polling `GET /v1/jobs/{id}`, прогресс `0..100%`
-3. **Сохранение** — запись результата в файл
+1. **Отправка файла** — stage ID: `uploading`. Прогресс загрузки multipart на сервер.
+2. **Расшифровка** — stage ID: `transcribing`. Polling `GET /v1/jobs/{id}`, прогресс `0..100%`.
+3. **Сохранение** — stage ID: `saving`. Запись результата в файл.
 
 Без посегментного списка. Без usage summary.
+
+### Event model
+
+Текущий фронтенд использует `PipelineStage = 'splitting' | 'transcription' | 'merging'`. Для Local Server вводятся provider-specific stage IDs:
+
+```
+type GeminiStage = 'splitting' | 'transcription' | 'merging'
+type LocalStage = 'uploading' | 'transcribing' | 'saving'
+type PipelineStage = GeminiStage | LocalStage
+```
+
+Маршрутизация событий, exec-cards и footer dots определяют набор стадий на основе текущего провайдера. Gemini и Local Server не переиспользуют stage IDs друг друга.
 
 ## Sticky Footer
 
@@ -110,14 +130,44 @@ API-ключ и URL переехали в карточку "Настройки".
 
 Три dots: `Отправка` → `Расшифровка` → `Сохранение`
 
-## PersistService
+Footer dots рендерятся динамически на основе provider-specific stage list.
 
-Новые поля:
+## Модель состояния (PersistService)
 
-- `provider`: `'gemini_cloud' | 'local_server'` (default: `'gemini_cloud'`)
-- `localServerUrl`: `string` (default: `''`)
+### Provider-scoped settings
 
-API-ключ Local Server хранится в secure storage (keyring), не в localStorage.
+Настройки Gemini и Local Server хранятся раздельно и не пересекаются. Переключение провайдера не трогает настройки другого.
+
+```
+PipelineSettings {
+  provider: 'gemini_cloud' | 'local_server'    // NEW
+
+  // Gemini-scoped (используются только при provider=gemini_cloud)
+  model, language, includeTimestamps, speakerDiarization,
+  diarizationMode, temperature, contextWindow,
+  maxChunkDuration, useSilenceDetection,
+  outputFormat, timecodeFormat, includeExtendedInfo,
+  useCache, autoCleanup, saveIntermediate
+
+  // Local-scoped (используются только при provider=local_server)
+  localServerUrl: string                        // NEW
+  localSpeakerDiarization: boolean              // NEW
+
+  // Shared (используются обоими провайдерами)
+  outputPath, outputFileName
+}
+```
+
+Для Local Server `outputFormat` всегда `txt` — это constraint провайдера, а не настройка пользователя. При `run` с `local_server` фронтенд передаёт `txt` вне зависимости от сохранённого `outputFormat`.
+
+### Secure storage
+
+API-ключи хранятся в keyring, не в localStorage:
+
+- `gemini_api_key` — ключ Gemini
+- `local_server_api_key` — ключ Local Server
+
+Ключи полностью разделены. Переключение провайдера не влияет на хранение ключей.
 
 ## Ошибки в UI
 
