@@ -10,6 +10,7 @@ use crate::merger::{FileFormat, MergeOptions, TranscriptionMerger};
 use crate::pipeline::{
     PipelineConfig, PipelineEvent, PipelineState, PipelineStateManager, TranscriptionPipeline,
 };
+use crate::provider::ProviderId;
 use crate::security::SecureStorage;
 use tokio::fs;
 
@@ -366,6 +367,42 @@ pub async fn get_api_key_status() -> Result<ApiKeyStatus, String> {
         false
     };
 
+    Ok(ApiKeyStatus { stored, valid })
+}
+
+#[tauri::command]
+pub async fn save_provider_api_key(provider: ProviderId, api_key: String) -> Result<(), String> {
+    let storage = SecureStorage::new();
+    if !storage.validate_provider_key_format(provider, &api_key) {
+        return Err("Invalid API key format".to_string());
+    }
+    storage
+        .store_provider_key(provider, &api_key)
+        .await
+        .map_err(|e| format!("Failed to save key: {}", e))
+}
+
+#[tauri::command]
+pub async fn remove_provider_api_key(provider: ProviderId) -> Result<(), String> {
+    let storage = SecureStorage::new();
+    storage
+        .delete_provider_key(provider)
+        .await
+        .map_err(|e| format!("Failed to remove key: {}", e))
+}
+
+#[tauri::command]
+pub async fn get_provider_api_key_status(provider: ProviderId) -> Result<ApiKeyStatus, String> {
+    let storage = SecureStorage::new();
+    let stored = storage.has_provider_key(provider).await;
+    let valid = if stored {
+        match storage.retrieve_provider_key(provider).await {
+            Ok(key) => storage.validate_provider_key_format(provider, &key),
+            Err(_) => false,
+        }
+    } else {
+        false
+    };
     Ok(ApiKeyStatus { stored, valid })
 }
 
