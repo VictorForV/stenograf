@@ -1,5 +1,17 @@
 // Type definitions for Stenograf
 
+// Provider types
+export type ProviderId = 'gemini_cloud' | 'local_server';
+
+export interface ProviderHealth {
+  ok: boolean;
+  provider: ProviderId;
+  endpoint?: string;
+  server_version?: string;
+  account_label?: string;
+  message: string;
+}
+
 export interface TauriApi {
   invoke: <T = any>(cmd: string, args?: any) => Promise<T>;
 }
