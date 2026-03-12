@@ -17,7 +17,7 @@ allow = [
 
 # Allow dual licenses
 [[licenses.exceptions]]
-allow = ["MIT OR Apache-2.0"]
+allow = ["MIT", "Apache-2.0"]
 name = "windows_x86_64_msvc"
 
 [bans]
@@ -31,14 +31,10 @@ wildcards = "deny"
 db-path = "~/.cargo/advisory-db"
 # The url(s) of the advisory databases to use
 db-urls = ["https://github.com/rustsec/advisory-db"]
-# The lint level for security vulnerabilities
-vulnerability = "deny"
-# The lint level for unmaintained crates
-unmaintained = "warn"
+# The scope for unmaintained crate advisories (all/workspace/transitive/none)
+unmaintained = "workspace"
 # The lint level for crates that have been yanked from their source registry
 yanked = "warn"
-# The lint level for crates with security notices
-notice = "warn"
 # A list of advisory IDs to ignore
 ignore = [
     "RUSTSEC-2020-0056", # net2 deprecated
