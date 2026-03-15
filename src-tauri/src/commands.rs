@@ -10,7 +10,7 @@ use crate::merger::{FileFormat, MergeOptions, TranscriptionMerger};
 use crate::pipeline::{
     PipelineConfig, PipelineEvent, PipelineState, PipelineStateManager, TranscriptionPipeline,
 };
-use crate::local_server::LocalServerClient;
+use crate::local_server::{LocalServerClient, format_result};
 use crate::provider::{ProviderId, ProviderHealth};
 use crate::security::SecureStorage;
 use tokio::fs;
@@ -1492,7 +1492,8 @@ async fn run_local_server_pipeline(
         .await
         .map_err(|e| format!("Failed to get result: {}", e))?;
 
-    // Local provider always produces plain text — force .txt extension
+    let formatted_text = format_result(&result);
+
     let output_dir = std::path::Path::new(&request.output_path);
     let base_name = request.file_name
         .rsplit_once('.')
@@ -1502,7 +1503,7 @@ async fn run_local_server_pipeline(
     let file_name = format!("{}.txt", base_name);
     let output_file = output_dir.join(&file_name);
 
-    tokio::fs::write(&output_file, &result.text)
+    tokio::fs::write(&output_file, &formatted_text)
         .await
         .map_err(|e| format!("Failed to write output: {}", e))?;
 

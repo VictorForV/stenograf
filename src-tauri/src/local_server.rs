@@ -40,10 +40,20 @@ pub struct JobResponse {
     pub error_message: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct Turn {
+    pub speaker: Option<String>,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub text: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct JobResultResponse {
     pub job_id: String,
     pub text: String,
+    #[serde(default)]
+    pub turns: Vec<Turn>,
 }
 
 // ---------------------------------------------------------------------------
@@ -279,4 +289,66 @@ impl LocalServerClient {
             .await
             .map_err(|e| anyhow!("Failed to parse job result response: {}", e))
     }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting helpers
+// ---------------------------------------------------------------------------
+
+/// Format seconds as `M:SS` or `H:MM:SS`.
+fn format_timecode(secs: f64) -> String {
+    let total = secs.round() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{}:{:02}:{:02}", h, m, s)
+    } else {
+        format!("{}:{:02}", m, s)
+    }
+}
+
+/// Build a human-readable mapping from raw speaker IDs ("SPEAKER_00")
+/// to sequential labels ("Спикер 1"), ordered by first appearance.
+fn build_speaker_map(turns: &[Turn]) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let mut counter = 0u32;
+    for turn in turns {
+        if let Some(ref id) = turn.speaker {
+            if !map.contains_key(id) {
+                counter += 1;
+                map.insert(id.clone(), format!("Спикер {}", counter));
+            }
+        }
+    }
+    map
+}
+
+/// Format `JobResultResponse` into readable text.
+///
+/// Uses `turns` as the primary source. Falls back to `text` when `turns`
+/// is empty (backward-compat with older daemon versions).
+pub fn format_result(result: &JobResultResponse) -> String {
+    if result.turns.is_empty() {
+        return result.text.clone();
+    }
+
+    let has_diarization = result.turns[0].speaker.is_some();
+    let speaker_map = build_speaker_map(&result.turns);
+
+    let mut lines: Vec<String> = Vec::with_capacity(result.turns.len());
+    for turn in &result.turns {
+        let ts = format_timecode(turn.start_sec);
+        if has_diarization {
+            let label = turn.speaker.as_ref()
+                .and_then(|id| speaker_map.get(id))
+                .map(|s| s.as_str())
+                .unwrap_or("?");
+            lines.push(format!("[{}] {}: {}", ts, label, turn.text));
+        } else {
+            lines.push(format!("[{}] {}", ts, turn.text));
+        }
+    }
+
+    lines.join("\n")
 }
