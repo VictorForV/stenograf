@@ -78,10 +78,11 @@ impl SecureStorage {
 
     fn validate_key_format(&self, key: &str) -> bool {
         // Basic validation for Gemini API key format
-        // Gemini API keys are typically 39 characters long with alphanumeric characters, dashes, and underscores
+        // Legacy keys: 39 chars, alphanumeric + dashes + underscores
+        // New keys (2025+): longer, contain dots, e.g. "AQ.Ab8RN6IUYcgi5..."
         use regex::Regex;
         lazy_static::lazy_static! {
-            static ref API_KEY_REGEX: Regex = Regex::new(r"^[A-Za-z0-9\-_]{30,50}$").unwrap();
+            static ref API_KEY_REGEX: Regex = Regex::new(r"^[A-Za-z0-9\-_.]{20,200}$").unwrap();
         }
 
         !key.is_empty() && API_KEY_REGEX.is_match(key)
@@ -116,14 +117,16 @@ mod tests {
     async fn test_api_key_validation() {
         let storage = SecureStorage::new();
 
-        // Test valid format
+        // Test valid format (legacy)
         assert!(storage.validate_key_format("test_valid_key_abcdefghijklmnop"));
+        // Test valid format (new Gemini key with dot)
+        assert!(storage.validate_key_format("AQ.fake_test_key_12345678901234567890_example"));
 
         // Test invalid formats
         assert!(!storage.validate_key_format(""));
         assert!(!storage.validate_key_format("too_short"));
         assert!(!storage.validate_key_format("contains spaces and special chars!"));
-        assert!(!storage.validate_key_format("a".repeat(100).as_str())); // Too long
+        assert!(!storage.validate_key_format("a".repeat(201).as_str())); // Too long
     }
 
     #[tokio::test]
